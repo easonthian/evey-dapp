@@ -478,3 +478,21 @@ tw: {
   };
   Object.keys(T).forEach((l) => add(l, T[l]));
 })();
+
+/* ---- v7 单笔上限提示 ---- */
+(function () {
+  const add = (l, o) => Object.assign(window.I18N[l], o);
+  const T = {
+    zh: { limit_buy: '目前底池还不深，单笔最多买 {x} U，请把金额调小后再买。', limit_lp: '目前底池还不深，单笔最多加 {x} U，请把金额调小后再加。' },
+    tw: { limit_buy: '目前底池還不深，單筆最多買 {x} U，請把金額調小後再買。', limit_lp: '目前底池還不深，單筆最多加 {x} U，請把金額調小後再加。' },
+    en: { limit_buy: 'The pool is still shallow. Max {x} U per purchase. Please lower the amount.', limit_lp: 'The pool is still shallow. Max {x} U per add. Please lower the amount.' },
+    ms: { limit_buy: 'Kolam masih cetek. Maksimum {x} U setiap pembelian. Sila kurangkan jumlah.', limit_lp: 'Kolam masih cetek. Maksimum {x} U setiap tambahan. Sila kurangkan jumlah.' },
+    id: { limit_buy: 'Pool masih dangkal. Maksimal {x} U per pembelian. Mohon kurangi jumlah.', limit_lp: 'Pool masih dangkal. Maksimal {x} U per penambahan. Mohon kurangi jumlah.' },
+    vi: { limit_buy: 'Pool còn nông. Tối đa {x} U mỗi lần mua. Vui lòng giảm số tiền.', limit_lp: 'Pool còn nông. Tối đa {x} U mỗi lần thêm. Vui lòng giảm số tiền.' },
+    th: { limit_buy: 'พูลยังตื้นอยู่ ซื้อได้สูงสุด {x} U ต่อครั้ง กรุณาลดจำนวน', limit_lp: 'พูลยังตื้นอยู่ เพิ่มได้สูงสุด {x} U ต่อครั้ง กรุณาลดจำนวน' },
+    ja: { limit_buy: 'プールがまだ浅いため、1回の購入は最大 {x} U です。金額を減らしてください。', limit_lp: 'プールがまだ浅いため、1回の追加は最大 {x} U です。金額を減らしてください。' },
+    ko: { limit_buy: '풀이 아직 얕아 1회 최대 {x} U까지 매수할 수 있습니다. 금액을 줄여 주세요.', limit_lp: '풀이 아직 얕아 1회 최대 {x} U까지 추가할 수 있습니다. 금액을 줄여 주세요.' },
+    hi: { limit_buy: 'पूल अभी उथला है। एक बार में अधिकतम {x} U खरीद सकते हैं। कृपया राशि घटाएँ।', limit_lp: 'पूल अभी उथला है। एक बार में अधिकतम {x} U जोड़ सकते हैं। कृपया राशि घटाएँ।' },
+  };
+  Object.keys(T).forEach((l) => add(l, T[l]));
+})();

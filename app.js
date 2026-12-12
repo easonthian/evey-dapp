@@ -51,7 +51,7 @@ const S = {
   lang: 'zh', page: 'home', account: null, signer: null, bp: null,
   d: {}, ready: false, loading: false,
   sellOpen: false, sellUsdt: true, sellPct: 100, histOpen: false,
-  mode: 'auto', slip: 5,
+  mode: 'auto', slip: 30,
   lpTab: 'add', lpUseUsdt: true, lpPct: 100,
   buyAmt: '', lpAmt: '', nodeQty: 1,
   team: null, bonusModal: null,
@@ -63,6 +63,13 @@ function histGet() { try { return JSON.parse(localStorage.getItem(HK()) || '[]')
 function histAdd(label, hash) { try { const h = histGet(); h.unshift({ t: Date.now(), l: label, h: hash }); localStorage.setItem(HK(), JSON.stringify(h.slice(0, 100))); } catch (e) {} }
 
 const $ = (s, r) => (r || document).querySelector(s);
+// 底池还浅的时候，限制单笔金额（项目方自己加厚底池时，网址后面加 ?nolimit=1 即可不限）
+const NOLIMIT = /[?&]nolimit=1/.test(location.search);
+function poolU() { const d = S.d; return d.rVault && d.spot ? Number(ethers.formatUnits((2n * d.rVault * d.spot) / E18, 18)) : 0; }
+function maxBuyU() { return NOLIMIT ? Infinity : poolU() * 0.1; }
+function maxLpU() { return NOLIMIT ? Infinity : poolU() * 0.2; }
+function lpAmtU() { const a = parseFloat(S.lpAmt) || 0, p = S.d.spot ? Number(ethers.formatUnits(S.d.spot, 18)) : 0; return S.lpUseUsdt ? a : a * p; }
+const fmtU = (x) => Math.floor(x * 100) / 100;
 const configured = !!(A.ever && A.entry && A.ledger && A.guard && A.dist && A.factory && A.bonus && A.lpm && A.nodes && A.pair);
 
 // ------------------------------------------------------------------ 语言
@@ -94,14 +101,17 @@ async function safe(p, def) { try { return await p; } catch (e) { return def; } 
 function errMsg(e) {
   if (!e) return '';
   if (e.code === 'ACTION_REJECTED' || e.code === 4001) return 'rejected';
-  const raw = String((e.info && e.info.error && e.info.error.data) || e.data || e.message || '');
+  let raw = ''; try { raw = JSON.stringify(e, (k, v) => (typeof v === 'bigint' ? v.toString() : v)); } catch (x) {} raw += String(e.message || '');
   const hx = raw.match(/0x08c379a0[0-9a-fA-F]+/);
   if (hx) { try { return ethers.AbiCoder.defaultAbiCoder().decode(['string'], '0x' + hx[0].slice(10))[0].slice(0, 140); } catch (x) {} }
   let m = e.reason || (e.info && e.info.error && e.info.error.message) || e.shortMessage || e.message || String(e);
   m = String(m).replace(/^execution reverted:?\s*/i, '').replace(/\(action=.*$/s, '');
+  m = m.replace(/:?\s*0x[0-9a-fA-F]{20,}/g, '').trim();
   return m.slice(0, 140);
 }
-function dl() { return Math.floor(Date.now() / 1000) + 20 * 60; }
+let TOFF = 0; // 链上时间和手机时间的差（手机时钟不准也不会误报"过期"）
+async function syncTime() { const b = await safe(rp.getBlock('latest'), null); if (b) TOFF = b.timestamp - Math.floor(Date.now() / 1000); }
+function dl() { return Math.floor(Date.now() / 1000) + TOFF + 20 * 60; }
 function toast(msg, kind, ms) {
   const id = Math.random();
   S.toasts.push({ id, msg, kind: kind || 'info' });
@@ -130,15 +140,35 @@ function initContracts() {
     R.lpm = mk(A.lpm, ABI.lpm, rp); R.guard = mk(A.guard, ABI.guard, rp); R.pair = mk(A.pair, ABI.pair, rp);
   }
 }
+// 写交易前，先用我们自己的节点算好 gas（并提前发现会失败的原因）。
+// 手机钱包自带的节点常常慢半拍或报 "could not coalesce error"，这样就不依赖它。
+function wrapW(c) {
+  const rc = new ethers.Contract(c.target, c.interface, rp), o = { target: c.target, interface: c.interface, getAddress: () => c.getAddress() };
+  c.interface.forEachFunction((f) => {
+    const n = f.name; if (o[n]) return;
+    if (f.stateMutability === 'view' || f.stateMutability === 'pure') { o[n] = (...a) => c[n](...a); return; }
+    const fn = async (...args) => {
+      let gas, last;
+      for (let i = 0; i < 3 && gas === undefined; i++) {
+        try { gas = await rc[n].estimateGas(...args, { from: S.account }); } catch (e) { last = e; if (i < 2) await sleep(2500); }
+      }
+      if (gas === undefined) throw last;
+      return c[n](...args, { gasLimit: (gas * 13n) / 10n + 30000n });
+    };
+    fn.staticCall = (...a) => rc[n].staticCall(...a, { from: S.account });
+    o[n] = fn;
+  });
+  return o;
+}
 function initSigner() {
   const mk = (addr, abi) => new ethers.Contract(addr, abi, S.signer);
   W = {
-    usdt: mk(A.usdt, ERC20), vault: mk(A.vault, ERC20),
-    entry: mk(A.entry, ABI.entry), dist: mk(A.dist, ABI.dist), bonus: mk(A.bonus, ABI.bonus), nodes: mk(A.nodes, ABI.nodes),
-    lpm: mk(A.lpm, ABI.lpm), guard: mk(A.guard, ABI.guard),
+    usdt: wrapW(mk(A.usdt, ERC20)), vault: wrapW(mk(A.vault, ERC20)),
+    entry: wrapW(mk(A.entry, ABI.entry)), dist: wrapW(mk(A.dist, ABI.dist)), bonus: wrapW(mk(A.bonus, ABI.bonus)), nodes: wrapW(mk(A.nodes, ABI.nodes)),
+    lpm: wrapW(mk(A.lpm, ABI.lpm)), guard: wrapW(mk(A.guard, ABI.guard)),
   };
 }
-const orderW = (addr) => new ethers.Contract(addr, ABI.order, S.signer);
+const orderW = (addr) => wrapW(new ethers.Contract(addr, ABI.order, S.signer));
 const orderR = (addr) => new ethers.Contract(addr, ABI.order, rp);
 
 // ------------------------------------------------------------------ 钱包
@@ -199,6 +229,7 @@ async function runTx(fn, label) {
   let id = toast(t('tx_confirm'), 'info', 0);
   try {
     await ensureChain();
+    await syncTime();
     let r;
     try { r = await fn(); }
     catch (e) {
@@ -233,7 +264,7 @@ async function ensureAllowance(token, spender, need) {
   if (cur >= need) return true;
   const id = toast(t('approving'), 'info', 0);
   try {
-    const c = new ethers.Contract(await token.getAddress(), ERC20, S.signer);
+    const c = wrapW(new ethers.Contract(await token.getAddress(), ERC20, S.signer));
     const r = await c.approve(spender, MAX); await r.wait(); clearToast(id); return true;
   } catch (e) {
     clearToast(id); const m = errMsg(e); if (m !== 'rejected') toast(t('tx_fail', { e: m }), 'err', 9000); return false;
@@ -417,9 +448,7 @@ function sellPanel(total) {
     <div class="xs muted">${t('sell_note')}</div><div class="xs muted">${t('sell_all_note')}</div>
     <button class="btn gold big" data-act="sellgo">${t('confirm_sell')}</button></div>`;
 }
-function slipRow() {
-  return `<div class="row"><span class="muted">${t('slippage')}</span><span class="row g8" style="gap:6px">${[1, 3, 5, 10].map((p) => `<span class="tab sm-t ${S.slip === p ? 'on' : ''}" data-act="slip" data-v="${p}">${p}%</span>`).join('')}</span></div>`;
-}
+function slipRow() { return ''; }
 function pageBuy() {
   const tabs = `<div class="row g8"><span class="tab ${S.page === 'buy' ? 'on' : ''}" data-act="go" data-p="buy">${t('buy_ever')}</span><span class="tab ${S.page === 'node' ? 'on' : ''}" data-act="go" data-p="node">${t('buy_node')}</span></div>`;
   if (!S.account) return tabs + connectCard();
@@ -433,7 +462,8 @@ function pageBuy() {
   const manual = S.mode === 'manual';
   return tabs + `<div class="card"><label class="muted sm" for="amt">${t('amount_usdt')}</label>
     <div class="inp"><input id="amt" inputmode="decimal" placeholder="0" value="${esc(S.buyAmt)}"><span class="muted">USDT</span></div>
-    <div class="xs muted">${t('balance', { x: num(d.usdtBal) })}</div></div>
+    <div class="xs muted">${t('balance', { x: num(d.usdtBal) })}</div>
+    <div class="xs warn" id="buylim">${buyLimText()}</div></div>
     <div class="card" id="alloc">${allocHtml(amt)}</div>
     <div class="card"><div class="row"><span class="muted">${t('sponsor')}</span><span>${spon === ZERO ? t('none') : short(spon)}</span></div>${slipRow()}</div>
     <div class="card"><div class="row"><b>${t('mode_title')}</b><span class="${d.botOk ? 'teal' : 'warn'} sm">${d.botOk ? t('bot_ok') : t('bot_down')}</span></div>
@@ -442,6 +472,7 @@ function pageBuy() {
     <div class="xs muted">${t('tax_note')}</div>
     <button class="btn gold big" data-act="buygo">${t('confirm_buy')}</button>`;
 }
+function buyLimText() { const a = parseFloat(S.buyAmt) || 0, m = maxBuyU(); return a > m ? t('limit_buy', { x: fmtU(m).toLocaleString(LOCALES[S.lang] || 'en-US') }) : ''; }
 function allocHtml(amt) {
   const f = (p) => ((amt * p) / 100).toLocaleString(LOCALES[S.lang] || 'en-US', { maximumFractionDigits: 2 });
   return `<div class="h3">${t('alloc', { x: amt.toLocaleString(LOCALES[S.lang] || 'en-US', { maximumFractionDigits: 2 }) })}</div>
@@ -462,15 +493,10 @@ function pageNode() {
     <div class="xs muted">${t('node_note')}</div>`;
 }
 function lpEstText() {
-  const d = S.d, a = parseFloat(S.lpAmt) || 0; if (!a || !d.price) return '';
-  const p = Number(ethers.formatUnits(d.price, 18));
-  const u = S.lpUseUsdt ? a : a * p;
-  const vaultAmt = S.lpUseUsdt ? a / p : a;
-  const rv = d.rVault ? Number(ethers.formatUnits(d.rVault, 18)) : 0;
-  let x = t('lp_worth', { x: u.toLocaleString(LOCALES[S.lang] || 'en-US', { maximumFractionDigits: 2 }) });
-  x += ' · ' + t('lp_get', { x: (u * (S.lpUseUsdt ? 0.96 : 1)).toLocaleString(LOCALES[S.lang] || 'en-US', { maximumFractionDigits: 2 }) });
-  if (rv && vaultAmt > rv * 0.1) x += ' · ' + t('lp_big');
-  return x;
+  const d = S.d, a = parseFloat(S.lpAmt) || 0; if (!a || !d.spot) return '';
+  const u = lpAmtU(), m = maxLpU();
+  if (u > m) return t('limit_lp', { x: fmtU(m).toLocaleString(LOCALES[S.lang] || 'en-US') });
+  return t('lp_worth', { x: u.toLocaleString(LOCALES[S.lang] || 'en-US', { maximumFractionDigits: 2 }) }) + ' · ' + t('lp_get', { x: (u * (S.lpUseUsdt ? 0.96 : 1)).toLocaleString(LOCALES[S.lang] || 'en-US', { maximumFractionDigits: 2 }) });
 }
 function pageLp() {
   if (!S.account) return `<div class="h2">${t('lp_title')}</div>` + connectCard();
@@ -524,7 +550,7 @@ function pageRules() {
   const b = (h, p) => `<div class="card"><div class="h3">${t(h)}</div><div class="muted sm" style="line-height:1.7">${t(p)}</div></div>`;
   return `<div class="h2">${t('rules_title')}</div>${b('r1h', 'r1')}${b('r2h', 'r2')}${b('r3h', 'r3')}${b('r4h', 'r4')}<div class="xs muted" style="line-height:1.7">${t('r5')}</div><div class="xs muted center" style="text-align:center">EVER DApp ${VERSION}</div>`;
 }
-const VERSION = 'v5';
+const VERSION = 'v7';
 const HI = {
   ledger: new ethers.Interface(['event Registered(address indexed user,address indexed sponsor)', 'event Invested(address indexed user,uint32 round,uint256 amount,uint256 totalInvested)']),
   entry: new ethers.Interface(['event Bought(address indexed member,address indexed sponsor,uint256 amount,address order,uint256 burned,uint256 toMarketing,uint256 sponsorPaid,uint256 toBonus)']),
@@ -658,6 +684,7 @@ async function doBuy() {
   let amt; try { amt = ethers.parseUnits(String(S.buyAmt || '0'), 18); } catch (e) { return toast(t('bad_amount'), 'err'); }
   if (amt < 50n * E18) return toast(t('min_buy_err'), 'err');
   if (amt > S.d.usdtBal) return toast(t('no_balance'), 'err');
+  if (parseFloat(S.buyAmt) > maxBuyU()) return toast(buyLimText(), 'err', 7000);
   if (!(await ensureAllowance(R.usdt, A.entry, amt))) return;
   await ensureFresh();
   const est = await amountsOut((amt * 50n) / 100n, [A.usdt, A.wbnb, A.vault, A.ever]);
@@ -723,6 +750,7 @@ async function doLpAdd() {
   if (amt <= 0n) return toast(t('bad_amount'), 'err');
   const tok = S.lpUseUsdt ? R.usdt : R.vault;
   if (amt > (S.lpUseUsdt ? S.d.usdtBal : S.d.vaultBal)) return toast(t('no_balance'), 'err');
+  if (lpAmtU() > maxLpU()) return toast(lpEstText(), 'err', 7000);
   if (!(await ensureAllowance(tok, A.lpm, amt))) return;
   await ensureFresh();
   let minUnits = 1n;
@@ -765,7 +793,7 @@ document.addEventListener('click', async (ev) => {
   if (a === 'connect') return connect();
   if (a === 'copy') { try { await navigator.clipboard.writeText(el.dataset.v); } catch (e) {} toast(t('copied'), 'ok', 1500); return; }
   if (a === 'faucet') {
-    const mk = (ad) => new ethers.Contract(ad, ['function mint(address,uint256)'], S.signer);
+    const mk = (ad) => wrapW(new ethers.Contract(ad, ['function mint(address,uint256)'], S.signer));
     if (await runTx(() => mk(A.usdt).mint(S.account, 10000n * E18), 'Faucet USDT')) { await runTx(() => mk(A.vault).mint(S.account, 10000n * E18), 'Faucet VAULT'); await refresh(); }
     return;
   }
@@ -795,7 +823,7 @@ document.addEventListener('click', async (ev) => {
 });
 document.addEventListener('input', (ev) => {
   const id = ev.target.id;
-  if (id === 'amt') { S.buyAmt = ev.target.value; const al = $('#alloc'); if (al) al.innerHTML = allocHtml(parseFloat(S.buyAmt) || 0); }
+  if (id === 'amt') { S.buyAmt = ev.target.value; const al = $('#alloc'); if (al) al.innerHTML = allocHtml(parseFloat(S.buyAmt) || 0); const bl = $('#buylim'); if (bl) bl.textContent = buyLimText(); }
   else if (id === 'lpamt') { S.lpAmt = ev.target.value; const e2 = $('#lpest'); if (e2) e2.textContent = lpEstText(); }
 });
 
