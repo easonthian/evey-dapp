@@ -426,3 +426,37 @@ tw: {
   refresh_price:'更新報價中…', bad_amount:'請輸入正確的數量', min_buy_err:'最少買入 50 U', no_balance:'餘額不足',
 },
 };
+
+/* ---- v2 新增文字 ---- */
+(function () {
+  const add = (l, o) => Object.assign(window.I18N[l], o);
+  const zh = { total_invest: '总投入', total_ever: '我持有的 EVER', sell_all: '一次性卖出', sell_all_note: '按比例卖出你所有订单里的币，钱包会依次确认几次。', history: '历史记录', no_history: '还没有记录', view: '查看', lp_worth: '约值 {x} U', lp_big: '金额相对池子太大，可能失败，请减少' };
+  add('zh', zh);
+  add('tw', { total_invest: '總投入', total_ever: '我持有的 EVER', sell_all: '一次性賣出', sell_all_note: '按比例賣出你所有訂單裡的幣，錢包會依次確認幾次。', history: '歷史記錄', no_history: '還沒有記錄', view: '查看', lp_worth: '約值 {x} U', lp_big: '金額相對池子太大，可能失敗，請減少' });
+  add('en', { total_invest: 'Total invested', total_ever: 'My EVER', sell_all: 'Sell all at once', sell_all_note: 'Sells the same share of every order. Your wallet will ask you to confirm a few times.', history: 'History', no_history: 'No records yet', view: 'View', lp_worth: 'Worth about {x} U', lp_big: 'Too large for the pool, it may fail. Reduce the amount.' });
+  add('ms', { total_invest: 'Jumlah pelaburan', total_ever: 'EVER saya', sell_all: 'Jual semua', history: 'Sejarah', no_history: 'Tiada rekod', view: 'Lihat' });
+  add('id', { total_invest: 'Total investasi', total_ever: 'EVER saya', sell_all: 'Jual semua', history: 'Riwayat', no_history: 'Belum ada catatan', view: 'Lihat' });
+  add('vi', { total_invest: 'Tổng đầu tư', total_ever: 'EVER của tôi', sell_all: 'Bán tất cả', history: 'Lịch sử', no_history: 'Chưa có giao dịch', view: 'Xem' });
+  add('th', { total_invest: 'ยอดลงทุนรวม', total_ever: 'EVER ของฉัน', sell_all: 'ขายทั้งหมด', history: 'ประวัติ', no_history: 'ยังไม่มีรายการ', view: 'ดู' });
+  add('ja', { total_invest: '総投資額', total_ever: '保有 EVER', sell_all: 'まとめて売る', history: '履歴', no_history: '履歴はありません', view: '表示' });
+  add('ko', { total_invest: '총 투자', total_ever: '보유 EVER', sell_all: '한 번에 매도', history: '기록', no_history: '기록이 없습니다', view: '보기' });
+  add('hi', { total_invest: 'कुल निवेश', total_ever: 'मेरा EVER', sell_all: 'सब एक साथ बेचें', history: 'इतिहास', no_history: 'कोई रिकॉर्ड नहीं', view: 'देखें' });
+})();
+
+/* ---- v3 新增文字（10 种语言） ---- */
+(function () {
+  const add = (l, o) => Object.assign(window.I18N[l], o);
+  const T = {
+    zh: { ever_worth: '约值 {x} U', lp_in: '我投入（本机记录）', lp_now: '现值（实时）', lp_get: '预计到手约 {x} U', lp_back: '预计拿回约 {x} U（已扣卖出税）' },
+    tw: { ever_worth: '約值 {x} U', lp_in: '我投入（本機記錄）', lp_now: '現值（即時）', lp_get: '預計到手約 {x} U', lp_back: '預計拿回約 {x} U（已扣賣出稅）' },
+    en: { ever_worth: 'Worth about {x} U', lp_in: 'I put in (this device)', lp_now: 'Value now (live)', lp_get: 'You get about {x} U', lp_back: 'You get back about {x} U (sell tax deducted)' },
+    ms: { ever_worth: 'Bernilai kira-kira {x} U', lp_in: 'Saya labur (peranti ini)', lp_now: 'Nilai kini', lp_get: 'Anda dapat kira-kira {x} U', lp_back: 'Anda dapat semula kira-kira {x} U (cukai jual ditolak)', sell_all_note: 'Menjual peratusan yang sama bagi setiap pesanan. Dompet akan meminta pengesahan beberapa kali.', lp_big: 'Terlalu besar untuk kolam, mungkin gagal. Kurangkan jumlah.', lp_worth: 'Bernilai kira-kira {x} U' },
+    id: { ever_worth: 'Senilai sekitar {x} U', lp_in: 'Saya setor (perangkat ini)', lp_now: 'Nilai saat ini', lp_get: 'Anda dapat sekitar {x} U', lp_back: 'Anda dapat kembali sekitar {x} U (pajak jual dipotong)', sell_all_note: 'Menjual persentase yang sama dari setiap order. Dompet akan meminta konfirmasi beberapa kali.', lp_big: 'Terlalu besar untuk pool, mungkin gagal. Kurangi jumlah.', lp_worth: 'Senilai sekitar {x} U' },
+    vi: { ever_worth: 'Trị giá khoảng {x} U', lp_in: 'Tôi đã nạp (thiết bị này)', lp_now: 'Giá trị hiện tại', lp_get: 'Bạn nhận khoảng {x} U', lp_back: 'Bạn nhận lại khoảng {x} U (đã trừ thuế bán)', sell_all_note: 'Bán cùng một tỷ lệ cho mọi lệnh. Ví sẽ yêu cầu xác nhận vài lần.', lp_big: 'Quá lớn so với pool, có thể thất bại. Hãy giảm số lượng.', lp_worth: 'Trị giá khoảng {x} U' },
+    th: { ever_worth: 'มูลค่าประมาณ {x} U', lp_in: 'ฉันฝาก (เครื่องนี้)', lp_now: 'มูลค่าปัจจุบัน', lp_get: 'คุณจะได้ประมาณ {x} U', lp_back: 'คุณจะได้คืนประมาณ {x} U (หักภาษีขายแล้ว)', sell_all_note: 'ขายสัดส่วนเท่ากันจากทุกออเดอร์ กระเป๋าจะขอให้ยืนยันหลายครั้ง', lp_big: 'ใหญ่เกินพูล อาจล้มเหลว โปรดลดจำนวน', lp_worth: 'มูลค่าประมาณ {x} U' },
+    ja: { ever_worth: '約 {x} U 相当', lp_in: '投入額（この端末の記録）', lp_now: '現在の価値', lp_get: '受取は約 {x} U', lp_back: '戻りは約 {x} U（売却税控除後）', sell_all_note: '全ての注文から同じ割合を売却します。ウォレットで数回確認が必要です。', lp_big: 'プールに対して大きすぎ、失敗する可能性があります。減らしてください。', lp_worth: '約 {x} U 相当' },
+    ko: { ever_worth: '약 {x} U 가치', lp_in: '투입액(이 기기 기록)', lp_now: '현재 가치', lp_get: '약 {x} U 수령', lp_back: '약 {x} U 회수(매도세 차감)', sell_all_note: '모든 주문에서 같은 비율을 매도합니다. 지갑에서 몇 번 확인이 필요합니다.', lp_big: '풀에 비해 너무 커서 실패할 수 있습니다. 금액을 줄이세요.', lp_worth: '약 {x} U 가치' },
+    hi: { ever_worth: 'लगभग {x} U मूल्य', lp_in: 'मेरा निवेश (इस डिवाइस पर)', lp_now: 'अभी का मूल्य', lp_get: 'आपको लगभग {x} U मिलेंगे', lp_back: 'लगभग {x} U वापस मिलेंगे (बिक्री कर घटाकर)', sell_all_note: 'हर ऑर्डर से समान अनुपात बेचा जाएगा। वॉलेट कई बार पुष्टि मांगेगा।', lp_big: 'पूल के लिए बहुत बड़ा, विफल हो सकता है। राशि घटाएँ।', lp_worth: 'लगभग {x} U मूल्य' },
+  };
+  Object.keys(T).forEach((l) => add(l, T[l]));
+})();

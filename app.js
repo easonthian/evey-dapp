@@ -38,7 +38,7 @@ const ABI = {
   nodes: ['function buy(uint256 count)'],
   lpm: ['function units(address) view returns (uint256)', 'function add(uint256 amount,bool useUsdt,uint256 minUnits,uint256 deadline)', 'function remove(uint256 u,uint256 minVaultOut,uint256 deadline)'],
   guard: [
-    'function twapPrice() view returns (uint256)', 'function obsMainTime() view returns (uint256)', 'function observe()',
+    'function twapPrice() view returns (uint256)', 'function spotPrice() view returns (uint256)', 'function obsMainTime() view returns (uint256)', 'function observe()',
     'function lpValueUsdt(uint256) view returns (uint256)', 'function everValueUsdt(uint256) view returns (uint256)',
     'function minEverForVault(uint256) view returns (uint256)', 'function minVaultForEver(uint256) view returns (uint256)',
   ],
@@ -50,14 +50,17 @@ const ABI = {
 const S = {
   lang: 'zh', page: 'home', account: null, signer: null, bp: null,
   d: {}, ready: false, loading: false,
-  sellIdx: -1, sellUsdt: true, sellPct: 100,
+  sellOpen: false, sellUsdt: true, sellPct: 100, histOpen: false,
   mode: 'auto', slip: 5,
-  lpTab: 'add', lpUseUsdt: false, lpPct: 100,
-  buyAmt: '100', lpAmt: '100', nodeQty: 3,
+  lpTab: 'add', lpUseUsdt: true, lpPct: 100,
+  buyAmt: '', lpAmt: '', nodeQty: 1,
   team: null, bonusModal: null,
   toasts: [],
 };
 try { S.mode = localStorage.getItem('ever_mode') || 'auto'; } catch (e) {}
+const HK = () => 'ever_hist_' + CHAIN_ID + '_' + (S.account || '');
+function histGet() { try { return JSON.parse(localStorage.getItem(HK()) || '[]'); } catch (e) { return []; } }
+function histAdd(label, hash) { try { const h = histGet(); h.unshift({ t: Date.now(), l: label, h: hash }); localStorage.setItem(HK(), JSON.stringify(h.slice(0, 100))); } catch (e) {} }
 
 const $ = (s, r) => (r || document).querySelector(s);
 const configured = !!(A.ever && A.entry && A.ledger && A.guard && A.dist && A.factory && A.bonus && A.lpm && A.nodes && A.pair);
@@ -91,6 +94,9 @@ async function safe(p, def) { try { return await p; } catch (e) { return def; } 
 function errMsg(e) {
   if (!e) return '';
   if (e.code === 'ACTION_REJECTED' || e.code === 4001) return 'rejected';
+  const raw = String((e.info && e.info.error && e.info.error.data) || e.data || e.message || '');
+  const hx = raw.match(/0x08c379a0[0-9a-fA-F]+/);
+  if (hx) { try { return ethers.AbiCoder.defaultAbiCoder().decode(['string'], '0x' + hx[0].slice(10))[0].slice(0, 140); } catch (x) {} }
   let m = e.reason || (e.info && e.info.error && e.info.error.message) || e.shortMessage || e.message || String(e);
   m = String(m).replace(/^execution reverted:?\s*/i, '').replace(/\(action=.*$/s, '');
   return m.slice(0, 140);
@@ -189,14 +195,21 @@ function hookWallet() {
 }
 
 // ------------------------------------------------------------------ 交易辅助
-async function runTx(fn) {
+async function runTx(fn, label) {
   let id = toast(t('tx_confirm'), 'info', 0);
   try {
     await ensureChain();
-    const r = await fn();
+    let r;
+    try { r = await fn(); }
+    catch (e) {
+      if (errMsg(e) === 'rejected') throw e;
+      await sleep(3500);           // 钱包节点有时慢一拍（刚授权完），再试一次
+      r = await fn();
+    }
     clearToast(id); id = toast(t('tx_pending'), 'info', 0);
     await r.wait();
     clearToast(id); toast(t('tx_ok'), 'ok');
+    if (label) histAdd(label, r.hash);
     return true;
   } catch (e) {
     clearToast(id);
@@ -239,6 +252,9 @@ async function loadPublic() {
   d.obs = Number(await safe(R.guard.obsMainTime(), 0n));
   d.botOk = Math.floor(Date.now() / 1000) - d.obs < 30 * 60;
   d.price = await safe(R.guard.twapPrice(), 0n);
+  const rs = await safe(R.pair.getReserves(), null), t0 = await safe(R.pair.token0(), null);
+  if (rs && t0) { const v0 = t0.toLowerCase() === A.vault.toLowerCase(); d.rVault = v0 ? rs[0] : rs[1]; d.rEver = v0 ? rs[1] : rs[0]; }
+  d.spot = await safe(R.guard.spotPrice(), 0n);
 }
 async function loadUser() {
   if (!configured || !S.account) return;
@@ -257,7 +273,7 @@ async function loadUser() {
     wHold > 0n ? safe(R.guard.everValueUsdt(wHold), 0n) : 0n,
     safe(R.pair.totalSupply(), 0n),
   ]);
-  d.lpVal = lpVal; d.holdVal = holdVal; d.lpTotal = lpTotal;
+  d.lpValContract = lpVal; d.holdVal = holdVal; d.lpTotal = lpTotal;
   // 订单
   const today = todayNum();
   d.orders = await Promise.all(orders.map(async (addr, i) => {
@@ -267,7 +283,7 @@ async function loadUser() {
       safe(o.closed(), false), safe(o.settled(), false), safe(o.round(), 0n),
     ]);
     const due = Math.min(365, today - Number(start) + 1);
-    return { addr, n: i + 1, days: Number(days), start: Number(start), size: perDay * 365n, tracked, closed, settled, round: Number(round), boughtToday: Number(days) >= due };
+    return { addr, n: i + 1, days: Number(days), start: Number(start), size: perDay * 365n * 5n, tracked, closed, settled, round: Number(round), boughtToday: Number(days) >= due };
   }));
   // 活跃奖金：最近 6 个已结算的月份
   d.bonusMonths = [];
@@ -279,10 +295,21 @@ async function loadUser() {
   d.refsNow = Number(await safe(R.bonus.refs(d.month, u), 0n));
   d.sponsor = m && m.registered ? m.sponsor : ZERO;
 }
+// 给用户看的数字：直接按「当前池子 + 当前价格」算，实时的，不用快照
+function live() {
+  const d = S.d; if (!d.rVault || !d.rEver || !d.spot) return;
+  const usd = (v) => (v * d.spot) / E18;
+  d.lpVal = d.lpTotal > 0n ? usd((2n * d.rVault * (d.units || 0n)) / d.lpTotal) : 0n;
+  d.everVaultOf = (e) => (e * d.rVault) / d.rEver;
+  d.everUsd = (e) => usd((e * d.rVault) / d.rEver);
+}
+const LPIN = () => 'ever_lpin_' + CHAIN_ID + '_' + (S.account || '');
+function lpInGet() { try { return parseFloat(localStorage.getItem(LPIN()) || '0') || 0; } catch (e) { return 0; } }
+function lpInSet(v) { try { localStorage.setItem(LPIN(), String(Math.max(0, v))); } catch (e) {} }
 async function refresh() {
   if (S.loading) return;
   S.loading = true;
-  try { await Promise.all([loadPublic(), loadUser()]); S.ready = true; }
+  try { await Promise.all([loadPublic(), loadUser()]); live(); S.ready = true; }
   finally { S.loading = false; }
   render();
   maybeBonusModal();
@@ -318,9 +345,13 @@ async function loadTeam(force) {
 }
 
 // ------------------------------------------------------------------ 渲染
+const ICON = {
+  home: '<path d="M3 11l9-8 9 8M5 10v10h14V10"/>', buy: '<circle cx="12" cy="12" r="9"/><path d="M12 7v10M9 9.5c0-1 1.3-1.7 3-1.7s3 .7 3 1.8-1.3 1.5-3 1.9-3 .8-3 1.9 1.3 1.8 3 1.8 3-.7 3-1.7"/>',
+  lp: '<path d="M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.500 6-11 6-11z"/>', team: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.500 2.700-6 6-6s6 2.500 6 6M16 5.500a3 3 0 0 1 0 5.500M18 14.500c2 .8 3 2.700 3 5.500"/>',
+  rules: '<path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11"/>' };
 function nav() {
   const items = [['home', 'nav_home'], ['buy', 'nav_buy'], ['lp', 'nav_lp'], ['team', 'nav_team'], ['rules', 'nav_rules']];
-  return `<nav>${items.map(([k, l]) => `<a data-act="go" data-p="${k}" class="${S.page === k || (k === 'buy' && S.page === 'node') ? 'on' : ''}">${t(l)}</a>`).join('')}</nav>`;
+  return `<nav>${items.map(([k, l]) => `<a data-act="go" data-p="${k}" class="${S.page === k || (k === 'buy' && S.page === 'node') ? 'on' : ''}"><svg viewBox="0 0 24 24">${ICON[k]}</svg>${t(l)}</a>`).join('')}</nav>`;
 }
 function header() {
   const net = S.account ? `<span class="pill">${short(S.account)}</span>` : '';
@@ -349,15 +380,25 @@ function pageHome() {
     h += `<div class="card"><div class="row muted sm"><span>${t('node_quota', { n: d.nodes })}</span><span>${t('dividend')}</span></div>
       <div class="big-n m">${num(d.nodeEarned)} <small>/ ${num(ncap)} U</small></div>${bar(ncap > 0n ? Number((d.nodeEarned * 10000n) / ncap) / 100 : 0, '#5EEAD4')}</div>`;
   }
-  const manual = S.mode === 'manual' || !d.botOk;
-  h += `<div class="row" style="margin-top:4px"><div class="h2">${t('my_orders')}</div><span class="chip">${manual ? t('daily_manual') : t('daily_auto')}</span></div>`;
+  const manual = S.mode === 'manual';
   const live = (d.orders || []).filter((o) => !o.settled).reverse();
+  const totInv = live.reduce((x, o) => x + o.size, 0n), totEver = live.reduce((x, o) => x + o.tracked, 0n);
+  h += `<div class="row" style="margin-top:4px"><div class="h2">${t('my_orders')}</div><span class="row g8" style="gap:8px"><span class="chip" data-act="hist" style="cursor:pointer">${t('history')}</span><span class="chip">${manual ? t('daily_manual') : t('daily_auto')}</span></span></div>`;
   if (!live.length) h += `<div class="card muted center">${t('no_orders')}</div>`;
-  live.forEach((o) => { h += orderCard(o, manual); });
+  else {
+    h += `<div class="card hero"><div class="row muted sm"><span>${t('total_invest')}</span><span>${t('total_ever')}</span></div>
+      <div class="row"><span class="big-n m">${num(totInv, 0)} <small>U</small></span><span class="big-n m w">${num(totEver, 0)}</span></div>
+      <div class="row xs"><span></span><span class="teal">${d.everUsd ? t('ever_worth', { x: num(d.everUsd(totEver)) }) : ''}</span></div>
+      <button class="btn gold big" data-act="sellopen" ${totEver > 0n ? '' : 'disabled'}>${t('sell_all')}</button></div>`;
+    if (S.sellOpen) h += sellPanel(totEver);
+    if (manual) { const todo = live.filter((o) => !o.closed && !o.boughtToday); h += `<button class="btn dark big" data-act="buytoday" ${todo.length ? '' : 'disabled'}>${t('btn_buy_today')}</button>`; }
+    live.forEach((o) => { h += orderCard(o); });
+  }
   h += `<div class="card"><div class="h3">${t('my_div')}</div>
     ${divRow(t('lp_div'), d.pLP, d.units > 0n && d.lpVal < 200n * E18)}${divRow(t('hold_div'), d.pHold, false)}${divRow(t('node_div'), d.pNode, false)}
     <div class="row"><span class="muted">${t('bonus_last')}</span><span class="teal">${num(d.bonusTotal || 0n)} U</span></div>
     <button class="btn dark" data-act="claimall" style="margin-top:6px">${t('claim_all')}</button></div>`;
+  if (CHAIN_ID === 97) { const zh = S.lang === 'zh' || S.lang === 'tw'; h += `<div class="card"><div class="h3">${zh ? '测试币（仅测试网）' : 'Test tokens (testnet only)'}</div><div class="xs muted">${zh ? '领 10,000 测试 USDT 和 10,000 测试 VAULT。测试 BNB 要去水龙头领。' : 'Get 10,000 test USDT and VAULT. Test BNB comes from a faucet.'}</div><button class="btn dark" data-act="faucet">${zh ? '领取测试币' : 'Get test tokens'}</button></div>`; }
   const link = location.origin + location.pathname + '?ref=' + S.account;
   h += `<div class="card"><div class="h3">${t('invite_link')}</div><div class="row g8"><div class="link">${esc(link)}</div><button class="btn dark sm-b" data-act="copy" data-v="${esc(link)}">${t('copy')}</button></div></div>`;
   return h;
@@ -365,26 +406,20 @@ function pageHome() {
 function divRow(label, amt, warn) {
   return `<div class="row"><span class="muted">${label}</span><span>${num(amt, 4)} VAULT${warn ? `<div class="xs muted">${t('need200')}</div>` : ''}</span></div>`;
 }
-function orderCard(o, manual) {
-  const isSell = S.sellIdx === o.n;
-  let h = `<div class="card ${isSell ? 'gold-b' : ''}"><div class="row"><b>${t('order_n', { n: o.n, x: num(o.size, 0) })}</b><span class="teal">${t('days_bought', { d: o.days })}</span></div>
+function orderCard(o) {
+  return `<div class="card"><div class="row"><b>${t('order_n', { n: o.n, x: num(o.size, 0) })}</b><span class="teal">${t('days_bought', { d: o.days })}</span></div>
     ${bar((o.days / 365) * 100)}
-    <div class="row sm muted"><span>${t('holding', { x: num(o.tracked, 0) })}</span><span>${o.closed ? t('order_done') : o.boughtToday ? t('today_done') : t('today_pending')}</span></div>
-    <div class="row g10">`;
-  if (!o.closed) h += `<button class="btn dark" data-act="buytoday" data-o="${o.addr}" ${o.boughtToday ? 'disabled' : ''}>${t('btn_buy_today')}</button>`;
-  h += `<button class="btn gold" data-act="sellopen" data-n="${o.n}" ${o.tracked > 0n ? '' : 'disabled'}>${t('btn_sell')}</button></div></div>`;
-  if (isSell) h += sellPanel(o);
-  return h;
+    <div class="row sm muted"><span>${t('holding', { x: num(o.tracked, 0) })}${S.d.everUsd ? ' ≈ ' + num(S.d.everUsd(o.tracked)) + ' U' : ''}</span><span>${o.closed ? t('order_done') : o.boughtToday ? t('today_done') : t('today_pending')}</span></div></div>`;
 }
-function sellPanel(o) {
-  return `<div class="card gold-b" id="sellpanel"><div class="h3">${t('sell_order', { n: o.n })}</div>
+function sellPanel(total) {
+  return `<div class="card gold-b" id="sellpanel"><div class="h3">${t('sell_all')}</div>
     <div class="row g8"><span class="tab ${S.sellUsdt ? 'on' : ''}" data-act="sellto" data-v="1">${t('to_usdt')}</span><span class="tab ${S.sellUsdt ? '' : 'on'}" data-act="sellto" data-v="0">${t('to_vault')}</span></div>
     <div class="row g8">${[25, 50, 75, 100].map((p) => `<span class="tab sm-t ${S.sellPct === p ? 'on' : ''}" data-act="sellpct" data-v="${p}">${p}%</span>`).join('')}</div>
-    <div class="row"><span class="muted">${t('sell_amount')}</span><span id="sellamt">${num((o.tracked * BigInt(S.sellPct)) / 100n, 0)} EVER</span></div>
+    <div class="row"><span class="muted">${t('sell_amount')}</span><span id="sellamt">${num((total * BigInt(S.sellPct)) / 100n, 0)} EVER</span></div>
     <div class="row"><span class="muted">${t('est_out')}</span><span class="teal" id="sellest">…</span></div>
     ${slipRow()}
-    <div class="xs muted">${t('sell_note')}</div>
-    <button class="btn gold big" data-act="sellgo" data-o="${o.addr}">${t('confirm_sell')}</button></div>`;
+    <div class="xs muted">${t('sell_note')}</div><div class="xs muted">${t('sell_all_note')}</div>
+    <button class="btn gold big" data-act="sellgo">${t('confirm_sell')}</button></div>`;
 }
 function slipRow() {
   return `<div class="row"><span class="muted">${t('slippage')}</span><span class="row g8" style="gap:6px">${[1, 3, 5, 10].map((p) => `<span class="tab sm-t ${S.slip === p ? 'on' : ''}" data-act="slip" data-v="${p}">${p}%</span>`).join('')}</span></div>`;
@@ -399,14 +434,14 @@ function pageBuy() {
   const member = d.m && d.m.registered;
   const ref = getRef();
   const spon = member ? d.sponsor : ref || ZERO;
-  const manual = S.mode === 'manual' || !d.botOk;
+  const manual = S.mode === 'manual';
   return tabs + `<div class="card"><label class="muted sm" for="amt">${t('amount_usdt')}</label>
-    <div class="inp"><input id="amt" inputmode="decimal" value="${esc(S.buyAmt)}"><span class="muted">USDT</span></div>
+    <div class="inp"><input id="amt" inputmode="decimal" placeholder="0" value="${esc(S.buyAmt)}"><span class="muted">USDT</span></div>
     <div class="xs muted">${t('balance', { x: num(d.usdtBal) })}</div></div>
     <div class="card" id="alloc">${allocHtml(amt)}</div>
     <div class="card"><div class="row"><span class="muted">${t('sponsor')}</span><span>${spon === ZERO ? t('none') : short(spon)}</span></div>${slipRow()}</div>
     <div class="card"><div class="row"><b>${t('mode_title')}</b><span class="${d.botOk ? 'teal' : 'warn'} sm">${d.botOk ? t('bot_ok') : t('bot_down')}</span></div>
-      <div class="row g8"><span class="tab ${S.mode === 'auto' && d.botOk ? 'on' : ''}" data-act="mode" data-v="auto">${t('auto')}</span><span class="tab ${manual ? 'on' : ''}" data-act="mode" data-v="manual">${t('manual')}</span></div>
+      <div class="row g8"><span class="tab ${!manual ? 'on' : ''}" data-act="mode" data-v="auto">${t('auto')}</span><span class="tab ${manual ? 'on' : ''}" data-act="mode" data-v="manual">${t('manual')}</span></div>
       <div class="xs muted">${t('mode_note')}</div></div>
     <div class="xs muted">${t('tax_note')}</div>
     <button class="btn gold big" data-act="buygo">${t('confirm_buy')}</button>`;
@@ -430,6 +465,17 @@ function pageNode() {
     <button class="btn dark" data-act="claimnode" ${d.pNode > 0n ? '' : 'disabled'}>${t('claim_node')}</button></div>
     <div class="xs muted">${t('node_note')}</div>`;
 }
+function lpEstText() {
+  const d = S.d, a = parseFloat(S.lpAmt) || 0; if (!a || !d.price) return '';
+  const p = Number(ethers.formatUnits(d.price, 18));
+  const u = S.lpUseUsdt ? a : a * p;
+  const vaultAmt = S.lpUseUsdt ? a / p : a;
+  const rv = d.rVault ? Number(ethers.formatUnits(d.rVault, 18)) : 0;
+  let x = t('lp_worth', { x: u.toLocaleString(LOCALES[S.lang] || 'en-US', { maximumFractionDigits: 2 }) });
+  x += ' · ' + t('lp_get', { x: (u * (S.lpUseUsdt ? 0.96 : 1)).toLocaleString(LOCALES[S.lang] || 'en-US', { maximumFractionDigits: 2 }) });
+  if (rv && vaultAmt > rv * 0.1) x += ' · ' + t('lp_big');
+  return x;
+}
 function pageLp() {
   if (!S.account) return `<div class="h2">${t('lp_title')}</div>` + connectCard();
   const d = S.d; if (!S.ready) return `<div class="card center muted">${t('loading')}</div>`;
@@ -440,18 +486,21 @@ function pageLp() {
   if (S.lpTab === 'add') {
     h += `<div class="card"><div class="row g8"><span class="tab ${S.lpUseUsdt ? '' : 'on'}" data-act="lptoken" data-v="0">${t('with_vault')}</span><span class="tab ${S.lpUseUsdt ? 'on' : ''}" data-act="lptoken" data-v="1">${t('with_usdt')}</span></div>
       <label class="muted sm" for="lpamt">${t('lp_amount')}</label>
-      <div class="inp"><input id="lpamt" inputmode="decimal" value="${esc(S.lpAmt)}"><span class="muted">${S.lpUseUsdt ? 'USDT' : 'VAULT'}</span></div>
+      <div class="inp"><input id="lpamt" inputmode="decimal" placeholder="0" value="${esc(S.lpAmt)}"><span class="muted">${S.lpUseUsdt ? 'USDT' : 'VAULT'}</span></div>
       <div class="xs muted">${t('balance', { x: num(S.lpUseUsdt ? d.usdtBal : d.vaultBal) }).replace('USDT', S.lpUseUsdt ? 'USDT' : 'VAULT')}</div>
+      <div class="xs teal" id="lpest">${lpEstText()}</div>
       <div class="xs muted">${t('lp_add_note')}</div>${slipRow()}
       <button class="btn gold big" data-act="lpadd" ${reg ? '' : 'disabled'}>${t('confirm_add')}</button></div>`;
   } else if (d.units > 0n) {
     h += `<div class="card"><div class="row g8">${[25, 50, 75, 100].map((p) => `<span class="tab sm-t ${S.lpPct === p ? 'on' : ''}" data-act="lppct" data-v="${p}">${p}%</span>`).join('')}</div>
       <div class="row"><span class="muted">${t('remove_pct')}</span><b>${S.lpPct}%</b></div>${slipRow()}
+      <div class="xs teal">${t('lp_back', { x: num((d.lpVal * BigInt(S.lpPct) * 93n) / 10000n) })}</div>
       <div class="xs muted">${t('min_note')}</div>
       <button class="btn gold big" data-act="lprem">${t('confirm_remove')}</button></div>`;
   } else h += `<div class="card muted center">${t('no_lp')}</div>`;
   h += `<div class="card"><div class="h3">${t('my_lp')}</div>
-    <div class="row"><span class="muted">${t('lp_value')}</span><span>${t('about')} ${num(d.lpVal)} U</span></div>
+    <div class="row"><span class="muted">${t('lp_in')}</span><span>${lpInGet() > 0 ? num(ethers.parseUnits(lpInGet().toFixed(6), 18)) + ' U' : '—'}</span></div>
+    <div class="row"><span class="muted">${t('lp_now')}</span><span class="teal">${t('about')} ${num(d.lpVal)} U</span></div>
     <div class="row"><span class="muted">${t('lp_div2')}</span><span>${num(d.pLP, 4)} VAULT</span></div>
     <button class="btn dark" data-act="claimlp" ${d.pLP > 0n ? '' : 'disabled'}>${t('claim_lp')}</button></div>
     <div class="xs muted" style="line-height:1.7">${t('lp_note')}</div>`;
@@ -479,6 +528,12 @@ function pageRules() {
   const b = (h, p) => `<div class="card"><div class="h3">${t(h)}</div><div class="muted sm" style="line-height:1.7">${t(p)}</div></div>`;
   return `<div class="h2">${t('rules_title')}</div>${b('r1h', 'r1')}${b('r2h', 'r2')}${b('r3h', 'r3')}${b('r4h', 'r4')}<div class="xs muted" style="line-height:1.7">${t('r5')}</div>`;
 }
+function histModalHtml() {
+  if (!S.histOpen) return '';
+  const h = histGet();
+  return `<div class="modal"><div class="sheet" style="text-align:left;max-height:80vh;overflow:auto"><div class="row"><div class="h3">${t('history')}</div><span class="tab sm-t" data-act="hist">✕</span></div>
+    ${h.length ? h.map((x) => `<div class="row sm" style="border-bottom:1px solid var(--bd);padding:8px 0"><span>${esc(x.l)}<div class="xs muted">${new Date(x.t).toLocaleString(LOCALES[S.lang] || 'en-US')}</div></span><a class="teal xs" style="text-decoration:underline" target="_blank" rel="noopener" href="${NET.explorer}/tx/${esc(x.h)}">${t('view')}</a></div>`).join('') : `<div class="muted center sm">${t('no_history')}</div>`}</div></div>`;
+}
 function bonusModalHtml() {
   const b = S.bonusModal; if (!b) return '';
   return `<div class="modal"><div class="sheet"><div class="h3">${t('bonus_title')}</div>
@@ -495,10 +550,10 @@ function render() {
   else if (S.page === 'lp') body = pageLp();
   else if (S.page === 'team') body = pageTeam();
   else body = pageRules();
-  app.innerHTML = header() + `<main>${body}</main>` + nav() + bonusModalHtml() + '<div id="toasts"></div>';
+  app.innerHTML = header() + `<main>${body}</main>` + nav() + bonusModalHtml() + histModalHtml() + '<div id="toasts"></div>';
   drawToasts();
   if (keep) { const el = document.getElementById(keep.id); if (el) { el.focus(); try { el.setSelectionRange(keep.s, keep.s); } catch (e) {} } }
-  if (S.sellIdx > 0) estSell();
+  if (S.sellOpen) estSell();
 }
 
 // ------------------------------------------------------------------ 估算
@@ -519,11 +574,12 @@ async function sellMinOut(amount, toUsdt) {
   return { est, min: min > 0n ? min : 1n };
 }
 let sellTimer;
+const liveOrders = () => (S.d.orders || []).filter((o) => !o.settled);
 function estSell() {
   clearTimeout(sellTimer);
   sellTimer = setTimeout(async () => {
-    const o = (S.d.orders || []).find((x) => x.n === S.sellIdx); if (!o) return;
-    const amt = (o.tracked * BigInt(S.sellPct)) / 100n;
+    const tot = liveOrders().reduce((x, o) => x + o.tracked, 0n);
+    const amt = (tot * BigInt(S.sellPct)) / 100n;
     const r = await sellMinOut(amt, S.sellUsdt);
     const el = $('#sellest'); if (el) el.textContent = r.est === null ? '—' : t('about') + ' ' + num(pctMul(r.est, NET.sellAdj), S.sellUsdt ? 2 : 4) + (S.sellUsdt ? ' U' : ' VAULT');
   }, 150);
@@ -531,7 +587,7 @@ function estSell() {
 
 // ------------------------------------------------------------------ 操作
 async function doRegister() {
-  if (!(await runTx(() => W.entry.register(getRef() || ZERO)))) return;
+  if (!(await runTx(() => W.entry.register(getRef() || ZERO), 'Register'))) return;
   await refresh();
 }
 async function doBuy() {
@@ -544,33 +600,37 @@ async function doBuy() {
   const minEver = est === null ? 1n : pctMul(est, NET.buyAdj * (1 - S.slip / 100) * 0.95);
   const member = S.d.m && S.d.m.registered;
   const sponsor = member ? ZERO : getRef() || ZERO;
-  if (await runTx(() => W.entry.buy(sponsor, amt, minEver, dl()))) { await refresh(); }
+  if (await runTx(() => W.entry.buy(sponsor, amt, minEver, dl()), 'Buy EVER ' + num(amt) + ' U')) { await refresh(); }
 }
-async function doBuyToday(addr) {
+async function doBuyToday() {
   await ensureFresh();
-  if (await runTx(() => orderW(addr).buyToday())) await refresh();
+  for (const o of liveOrders().filter((x) => !x.closed && !x.boughtToday)) {
+    if (!(await runTx(() => orderW(o.addr).buyToday(), 'Buy today #' + o.n))) break;
+  }
+  await refresh();
 }
-async function doSell(addr) {
-  const o = (S.d.orders || []).find((x) => x.addr === addr); if (!o) return;
-  const amt = (o.tracked * BigInt(S.sellPct)) / 100n;
-  if (amt <= 0n) return;
+async function doSell() {
   await ensureFresh();
-  const r = await sellMinOut(amt, S.sellUsdt);
-  if (await runTx(() => orderW(addr).sell(amt, S.sellUsdt, r.min, dl()))) { S.sellIdx = -1; await refresh(); }
+  for (const o of liveOrders().filter((x) => x.tracked > 0n)) {
+    const amt = (o.tracked * BigInt(S.sellPct)) / 100n; if (amt <= 0n) continue;
+    const r = await sellMinOut(amt, S.sellUsdt);
+    if (!(await runTx(() => orderW(o.addr).sell(amt, S.sellUsdt, r.min, dl()), 'Sell #' + o.n + ' ' + num(amt, 0) + ' EVER'))) break;
+  }
+  S.sellOpen = false; await refresh();
 }
 async function doNode() {
   const q = BigInt(Math.max(1, parseInt(S.nodeQty) || 1));
   const cost = q * 100n * E18;
   if (cost > S.d.usdtBal) return toast(t('no_balance'), 'err');
   if (!(await ensureAllowance(R.usdt, A.nodes, cost))) return;
-  if (await runTx(() => W.nodes.buy(q))) await refresh();
+  if (await runTx(() => W.nodes.buy(q), 'NODE x' + q)) await refresh();
 }
 async function doClaimAll() {
   const d = S.d; let any = false;
-  if (d.pLP > 0n && (await runTx(() => W.dist.claimLP()))) any = true;
-  if (d.pHold > 0n && (await runTx(() => W.dist.claimHold()))) any = true;
-  if (d.pNode > 0n && (await runTx(() => W.dist.claimNode()))) any = true;
-  for (const b of d.bonusMonths || []) if (await runTx(() => W.bonus.claim(b.month))) any = true;
+  if (d.pLP > 0n && (await runTx(() => W.dist.claimLP(), 'Claim LP'))) any = true;
+  if (d.pHold > 0n && (await runTx(() => W.dist.claimHold(), 'Claim hold'))) any = true;
+  if (d.pNode > 0n && (await runTx(() => W.dist.claimNode(), 'Claim NODE'))) any = true;
+  for (const b of d.bonusMonths || []) if (await runTx(() => W.bonus.claim(b.month), 'Claim bonus')) any = true;
   if (!any) toast(t('nothing'), 'info');
   await refresh();
 }
@@ -589,7 +649,9 @@ async function doLpAdd() {
   await ensureFresh();
   let minUnits = 1n;
   try { minUnits = pctMul(await lpEstUnits(amt, S.lpUseUsdt), 0.5 * (1 - S.slip / 100)); if (minUnits < 1n) minUnits = 1n; } catch (e) {}
-  if (await runTx(() => W.lpm.add(amt, S.lpUseUsdt, minUnits, dl()))) await refresh();
+  if (await runTx(() => W.lpm.add(amt, S.lpUseUsdt, minUnits, dl()), 'LP add ' + num(amt) + (S.lpUseUsdt ? ' USDT' : ' VAULT'))) {
+    const uAmt = Number(ethers.formatUnits(S.lpUseUsdt ? amt : (amt * (S.d.spot || 0n)) / E18, 18)); lpInSet(lpInGet() + uAmt); await refresh();
+  }
 }
 async function doLpRemove() {
   const d = S.d; const u = (d.units * BigInt(S.lpPct)) / 100n; if (u <= 0n) return;
@@ -604,7 +666,7 @@ async function doLpRemove() {
     const est = vPart + (sold || 0n);
     min = pctMul(est, NET.removeAdj * (1 - S.slip / 100)); if (min < 1n) min = 1n;
   } catch (e) {}
-  if (await runTx(() => W.lpm.remove(u, min, dl()))) await refresh();
+  if (await runTx(() => W.lpm.remove(u, min, dl()), 'LP remove ' + S.lpPct + '%')) { lpInSet(lpInGet() * (1 - S.lpPct / 100)); await refresh(); }
 }
 function maybeBonusModal() {
   if (S.bonusShown || !S.d.bonusMonths || !S.d.bonusMonths.length || S.page === 'rules') return;
@@ -618,36 +680,42 @@ document.addEventListener('click', async (ev) => {
   if (!el) { if (menu && !menu.hidden && !ev.target.closest('.langmenu')) menu.hidden = true; return; }
   const a = el.dataset.act, v = el.dataset.v;
   if (a === 'langmenu') { menu.hidden = !menu.hidden; return; }
-  if (a === 'lang') { S.lang = v; try { localStorage.setItem('ever_lang', v); } catch (e) {} document.documentElement.lang = LOCALES[v]; render(); return; }
-  if (a === 'go') { S.page = el.dataset.p; S.sellIdx = -1; location.hash = '#' + S.page; render(); window.scrollTo(0, 0); if (S.page === 'team' && S.account && !S.team) loadTeam(); return; }
+  if (a === 'lang') { const v = el.dataset.l; S.lang = v; try { localStorage.setItem('ever_lang', v); } catch (e) {} document.documentElement.lang = LOCALES[v]; render(); return; }
+  if (a === 'go') { S.page = el.dataset.p; S.sellOpen = false; location.hash = '#' + S.page; render(); window.scrollTo(0, 0); if (S.page === 'team' && S.account && !S.team) loadTeam(); return; }
   if (a === 'connect') return connect();
   if (a === 'copy') { try { await navigator.clipboard.writeText(el.dataset.v); } catch (e) {} toast(t('copied'), 'ok', 1500); return; }
+  if (a === 'faucet') {
+    const mk = (ad) => new ethers.Contract(ad, ['function mint(address,uint256)'], S.signer);
+    if (await runTx(() => mk(A.usdt).mint(S.account, 10000n * E18), 'Faucet USDT')) { await runTx(() => mk(A.vault).mint(S.account, 10000n * E18), 'Faucet VAULT'); await refresh(); }
+    return;
+  }
   if (a === 'register') return doRegister();
-  if (a === 'buytoday') return doBuyToday(el.dataset.o);
-  if (a === 'sellopen') { const n = +el.dataset.n; S.sellIdx = S.sellIdx === n ? -1 : n; S.sellPct = 100; render(); return; }
+  if (a === 'buytoday') return doBuyToday();
+  if (a === 'sellopen') { S.sellOpen = !S.sellOpen; S.sellPct = 100; render(); return; }
+  if (a === 'hist') { S.histOpen = !S.histOpen; render(); return; }
   if (a === 'sellto') { S.sellUsdt = v === '1'; render(); return; }
   if (a === 'sellpct') { S.sellPct = +v; render(); return; }
-  if (a === 'sellgo') return doSell(el.dataset.o);
+  if (a === 'sellgo') return doSell();
   if (a === 'slip') { S.slip = +v; render(); return; }
   if (a === 'mode') { S.mode = v; try { localStorage.setItem('ever_mode', v); } catch (e) {} render(); return; }
   if (a === 'buygo') return doBuy();
   if (a === 'nodeq') { S.nodeQty = Math.max(1, (parseInt(S.nodeQty) || 1) + +v); render(); return; }
   if (a === 'nodego') return doNode();
-  if (a === 'claimnode') { if (await runTx(() => W.dist.claimNode())) await refresh(); return; }
-  if (a === 'claimlp') { if (await runTx(() => W.dist.claimLP())) await refresh(); return; }
+  if (a === 'claimnode') { if (await runTx(() => W.dist.claimNode(), 'Claim NODE')) await refresh(); return; }
+  if (a === 'claimlp') { if (await runTx(() => W.dist.claimLP(), 'Claim LP')) await refresh(); return; }
   if (a === 'claimall') return doClaimAll();
   if (a === 'lptab') { S.lpTab = v; render(); return; }
   if (a === 'lptoken') { S.lpUseUsdt = v === '1'; render(); return; }
   if (a === 'lppct') { S.lpPct = +v; render(); return; }
   if (a === 'lpadd') return doLpAdd();
   if (a === 'lprem') return doLpRemove();
-  if (a === 'bonusclaim') { S.bonusModal = null; render(); if (await runTx(() => W.bonus.claim(+el.dataset.m))) await refresh(); return; }
+  if (a === 'bonusclaim') { S.bonusModal = null; render(); if (await runTx(() => W.bonus.claim(+el.dataset.m), 'Claim bonus')) await refresh(); return; }
   if (a === 'bonuslater') { S.bonusModal = null; render(); return; }
 });
 document.addEventListener('input', (ev) => {
   const id = ev.target.id;
   if (id === 'amt') { S.buyAmt = ev.target.value; const al = $('#alloc'); if (al) al.innerHTML = allocHtml(parseFloat(S.buyAmt) || 0); }
-  else if (id === 'lpamt') S.lpAmt = ev.target.value;
+  else if (id === 'lpamt') { S.lpAmt = ev.target.value; const e2 = $('#lpest'); if (e2) e2.textContent = lpEstText(); }
 });
 
 // ------------------------------------------------------------------ 启动
