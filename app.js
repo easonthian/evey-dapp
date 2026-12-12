@@ -210,6 +210,7 @@ async function runTx(fn, label) {
     await r.wait();
     clearToast(id); toast(t('tx_ok'), 'ok');
     if (label) histAdd(label, r.hash);
+    S.hist = null;
     return true;
   } catch (e) {
     clearToast(id);
@@ -218,15 +219,10 @@ async function runTx(fn, label) {
   }
 }
 async function ensureFresh() {
-  const bad = async () => {
-    try {
-      await R.guard.twapPrice();
-      await R.guard.minEverForVault(E18);
-      await R.guard.minVaultForEver(E18);
-      return false;
-    } catch (e) { return true; }
-  };
-  if (await bad()) {
+  // 价格记录要跟得上池子的变化。离上次记录满 5 分钟就更新一次（机器人在跑时，这一步会自动跳过）。
+  let can = false;
+  try { await W.guard.observe.staticCall(); can = true; } catch (e) {}
+  if (can) {
     const id = toast(t('refresh_price'), 'info', 0);
     try { const r = await W.guard.observe(); await r.wait(); } catch (e) {}
     clearToast(id);
@@ -354,7 +350,7 @@ function nav() {
   return `<nav>${items.map(([k, l]) => `<a data-act="go" data-p="${k}" class="${S.page === k || (k === 'buy' && S.page === 'node') ? 'on' : ''}"><svg viewBox="0 0 24 24">${ICON[k]}</svg>${t(l)}</a>`).join('')}</nav>`;
 }
 function header() {
-  const net = S.account ? `<span class="pill">${short(S.account)}</span>` : '';
+  const net = S.account ? `<span class="pill" data-act="hist" style="cursor:pointer;color:var(--gold)">${t('history')}</span><span class="pill">${short(S.account)}</span>` : '';
   return `<header><img src="logo.png" alt="EVER" class="logo"><div class="hr">${net}
     <button class="globe" data-act="langmenu" aria-label="language"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#F5B942" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg></button></div></header>
     <div id="langmenu" class="langmenu" hidden>${LANGS.map(([c, n]) => `<div data-act="lang" data-l="${c}" class="${c === S.lang ? 'sel' : ''}">${n}</div>`).join('')}</div>`;
@@ -383,7 +379,7 @@ function pageHome() {
   const manual = S.mode === 'manual';
   const live = (d.orders || []).filter((o) => !o.settled).reverse();
   const totInv = live.reduce((x, o) => x + o.size, 0n), totEver = live.reduce((x, o) => x + o.tracked, 0n);
-  h += `<div class="row" style="margin-top:4px"><div class="h2">${t('my_orders')}</div><span class="row g8" style="gap:8px"><span class="chip" data-act="hist" style="cursor:pointer">${t('history')}</span><span class="chip">${manual ? t('daily_manual') : t('daily_auto')}</span></span></div>`;
+  h += `<div class="row" style="margin-top:4px"><div class="h2">${t('my_orders')}</div><span class="row g8" style="gap:8px"><span class="chip">${manual ? t('daily_manual') : t('daily_auto')}</span></span></div>`;
   if (!live.length) h += `<div class="card muted center">${t('no_orders')}</div>`;
   else {
     h += `<div class="card hero"><div class="row muted sm"><span>${t('total_invest')}</span><span>${t('total_ever')}</span></div>
@@ -526,13 +522,81 @@ function pageTeam() {
 }
 function pageRules() {
   const b = (h, p) => `<div class="card"><div class="h3">${t(h)}</div><div class="muted sm" style="line-height:1.7">${t(p)}</div></div>`;
-  return `<div class="h2">${t('rules_title')}</div>${b('r1h', 'r1')}${b('r2h', 'r2')}${b('r3h', 'r3')}${b('r4h', 'r4')}<div class="xs muted" style="line-height:1.7">${t('r5')}</div>`;
+  return `<div class="h2">${t('rules_title')}</div>${b('r1h', 'r1')}${b('r2h', 'r2')}${b('r3h', 'r3')}${b('r4h', 'r4')}<div class="xs muted" style="line-height:1.7">${t('r5')}</div><div class="xs muted center" style="text-align:center">EVER DApp ${VERSION}</div>`;
+}
+const VERSION = 'v5';
+const HI = {
+  ledger: new ethers.Interface(['event Registered(address indexed user,address indexed sponsor)', 'event Invested(address indexed user,uint32 round,uint256 amount,uint256 totalInvested)']),
+  entry: new ethers.Interface(['event Bought(address indexed member,address indexed sponsor,uint256 amount,address order,uint256 burned,uint256 toMarketing,uint256 sponsorPaid,uint256 toBonus)']),
+  order: new ethers.Interface(['event Bought(uint256 daysCovered,uint256 usdtSpent,uint256 everGot)', 'event Sold(uint256 everSold,bool toUsdt,uint256 gotValueUsdt,uint256 paidToMember)', 'event Settled(uint256 everBurned,uint256 usdtToPlatform)']),
+  lpm: new ethers.Interface(['event LiquidityAdded(address indexed member,uint256 vaultIn,uint256 units)', 'event LiquidityRemoved(address indexed member,uint256 units,uint256 vaultOut)']),
+  nodes: new ethers.Interface(['event NodeBought(address indexed buyer,uint256 count,uint256 paid)']),
+  dist: new ethers.Interface(['event Claimed(uint8 indexed book,address indexed user,uint256 paid,uint256 toPlatform)']),
+  bonus: new ethers.Interface(['event Claimed(uint256 indexed month,address indexed member,uint256 paid,uint256 toPlatform)']),
+};
+const pad = (a) => ethers.zeroPadValue(a, 32);
+async function loadHistory(force) {
+  if (!configured || !S.account) return;
+  S.histLoading = true; render();
+  const me = S.account, key = 'ever_hist2_' + CHAIN_ID + '_' + A.ledger + '_' + me;
+  let cache = { last: NET.startBlock - 1, rows: [] };
+  try { const c = JSON.parse(localStorage.getItem(key) || 'null'); if (c && c.rows && !force) cache = c; } catch (e) {}
+  try {
+    const head = await rp.getBlockNumber(), STEP = 4000, orders = (S.d.orders || []).map((o) => o.addr);
+    const mt = pad(me), rows = [];
+    const ev = (i, n) => i.getEvent(n).topicHash;
+    const jobs = [];
+    for (let f = cache.last + 1; f <= head; f += STEP) jobs.push([f, Math.min(head, f + STEP - 1)]);
+    for (let j = 0; j < jobs.length; j += 3) {
+      await Promise.all(jobs.slice(j, j + 3).map(async ([f, to]) => {
+        const q = (address, topics, iface, kind) => rp.getLogs({ address, topics, fromBlock: f, toBlock: to }).then((ls) => ls.forEach((l) => { try { const p = iface.parseLog(l); rows.push({ b: l.blockNumber, i: l.index, tx: l.transactionHash, k: kind + ':' + p.name, a: p.args.map((x) => (typeof x === 'bigint' ? x.toString() : String(x))) }); } catch (e) {} }));
+        const jobsQ = [
+          q(A.ledger, [ev(HI.ledger, 'Registered'), mt], HI.ledger, 'ledger'),
+          q(A.ledger, [ev(HI.ledger, 'Invested'), mt], HI.ledger, 'ledger'),
+          q(A.entry, [ev(HI.entry, 'Bought'), null, mt], HI.entry, 'entryRef'),
+          q(A.lpm, [[ev(HI.lpm, 'LiquidityAdded'), ev(HI.lpm, 'LiquidityRemoved')], mt], HI.lpm, 'lpm'),
+          q(A.nodes, [ev(HI.nodes, 'NodeBought'), mt], HI.nodes, 'nodes'),
+          q(A.dist, [ev(HI.dist, 'Claimed'), null, mt], HI.dist, 'dist'),
+          q(A.bonus, [ev(HI.bonus, 'Claimed'), null, mt], HI.bonus, 'bonus'),
+        ];
+        if (orders.length) jobsQ.push(q(orders, [[ev(HI.order, 'Bought'), ev(HI.order, 'Sold'), ev(HI.order, 'Settled')]], HI.order, 'order'));
+        await Promise.all(jobsQ);
+      }));
+    }
+    cache.rows = cache.rows.concat(rows); cache.last = head;
+    const seen = new Set(); cache.rows = cache.rows.filter((r) => { const k = r.tx + ':' + r.i; if (seen.has(k)) return false; seen.add(k); return true; });
+    cache.rows.sort((x, y) => y.b - x.b || y.i - x.i);
+    try { localStorage.setItem(key, JSON.stringify(cache)); } catch (e) {}
+    // 时间
+    const tsKey = 'ever_ts_' + CHAIN_ID; let tsMap = {}; try { tsMap = JSON.parse(localStorage.getItem(tsKey) || '{}'); } catch (e) {}
+    const need = [...new Set(cache.rows.slice(0, 80).map((r) => r.b))].filter((b) => !tsMap[b]);
+    await Promise.all(need.map(async (b) => { const bl = await safe(rp.getBlock(b), null); if (bl) tsMap[b] = bl.timestamp; }));
+    try { localStorage.setItem(tsKey, JSON.stringify(tsMap)); } catch (e) {}
+    S.hist = { rows: cache.rows, ts: tsMap };
+  } catch (e) { S.hist = S.hist || { rows: [], ts: {}, err: true }; }
+  S.histLoading = false; render();
+}
+function histText(r) {
+  const [kind, name] = r.k.split(':'), a = r.a, n = (i, dp) => num(BigInt(a[i]), dp);
+  if (kind === 'ledger' && name === 'Registered') return t('h_register');
+  if (kind === 'ledger') return t('h_invest', { a: n(2) });
+  if (kind === 'entryRef') return BigInt(a[6]) > 0n ? t('h_reward', { a: n(6) }) : null;
+  if (kind === 'lpm' && name === 'LiquidityAdded') return t('h_lp_add', { a: n(1) });
+  if (kind === 'lpm') return t('h_lp_rm', { a: n(2) });
+  if (kind === 'nodes') return t('h_node', { a: a[1], b: n(2) });
+  if (kind === 'dist') return t('h_claim' + a[0], { a: n(2, 4) });
+  if (kind === 'bonus') return t('h_bonus', { a: n(2) });
+  if (kind === 'order' && name === 'Bought') return t('h_daily', { a: n(1, 3), b: n(2, 0) });
+  if (kind === 'order' && name === 'Sold') return t('h_sold', { a: n(0, 0), b: n(3, a[1] === 'true' ? 2 : 4), c: a[1] === 'true' ? 'U' : 'VAULT' });
+  if (kind === 'order') return t('h_settled', { a: n(0, 0) });
+  return null;
 }
 function histModalHtml() {
   if (!S.histOpen) return '';
-  const h = histGet();
-  return `<div class="modal"><div class="sheet" style="text-align:left;max-height:80vh;overflow:auto"><div class="row"><div class="h3">${t('history')}</div><span class="tab sm-t" data-act="hist">✕</span></div>
-    ${h.length ? h.map((x) => `<div class="row sm" style="border-bottom:1px solid var(--bd);padding:8px 0"><span>${esc(x.l)}<div class="xs muted">${new Date(x.t).toLocaleString(LOCALES[S.lang] || 'en-US')}</div></span><a class="teal xs" style="text-decoration:underline" target="_blank" rel="noopener" href="${NET.explorer}/tx/${esc(x.h)}">${t('view')}</a></div>`).join('') : `<div class="muted center sm">${t('no_history')}</div>`}</div></div>`;
+  const h = S.hist, rows = h ? h.rows.map((r) => ({ r, tx: histText(r) })).filter((x) => x.tx).slice(0, 150) : [];
+  return `<div class="modal"><div class="sheet" style="text-align:left;max-height:85vh;overflow:auto"><div class="row"><div class="h3">${t('history')}</div><span class="row g8" style="gap:8px"><span class="tab sm-t" data-act="histrefresh">${t('h_refresh')}</span><span class="tab sm-t" data-act="hist">✕</span></span></div>
+    <div class="xs muted">${t('h_note')}</div>
+    ${S.histLoading && !rows.length ? `<div class="muted center sm">${t('loading')}</div>` : rows.length ? rows.map(({ r, tx }) => `<div class="row sm" style="border-bottom:1px solid var(--bd);padding:9px 0;align-items:flex-start"><span style="flex:1">${esc(tx)}<div class="xs muted">${h.ts[r.b] ? new Date(h.ts[r.b] * 1000).toLocaleString(LOCALES[S.lang] || 'en-US') : '#' + r.b}</div></span><a class="teal xs" style="text-decoration:underline;margin-left:10px" target="_blank" rel="noopener" href="${NET.explorer}/tx/${esc(r.tx)}">${t('view')}</a></div>`).join('') : `<div class="muted center sm">${t('no_history')}</div>`}</div></div>`;
 }
 function bonusModalHtml() {
   const b = S.bonusModal; if (!b) return '';
@@ -611,11 +675,14 @@ async function doBuyToday() {
 }
 async function doSell() {
   await ensureFresh();
+  const tok = S.sellUsdt ? R.usdt : R.vault, b0 = await safe(tok.balanceOf(S.account), 0n);
   for (const o of liveOrders().filter((x) => x.tracked > 0n)) {
     const amt = (o.tracked * BigInt(S.sellPct)) / 100n; if (amt <= 0n) continue;
     const r = await sellMinOut(amt, S.sellUsdt);
     if (!(await runTx(() => orderW(o.addr).sell(amt, S.sellUsdt, r.min, dl()), 'Sell #' + o.n + ' ' + num(amt, 0) + ' EVER'))) break;
   }
+  const b1 = await safe(tok.balanceOf(S.account), 0n);
+  if (b1 > b0) toast(t('got_' + (S.sellUsdt ? 'u' : 'vault'), { a: num(b1 - b0, S.sellUsdt ? 2 : 4) }), 'ok', 9000);
   S.sellOpen = false; await refresh();
 }
 async function doNode() {
@@ -634,11 +701,22 @@ async function doClaimAll() {
   if (!any) toast(t('nothing'), 'info');
   await refresh();
 }
+// 和合约 LPManager 同一套算法：先算能拿到多少 VAULT，再用二分法分出一半去买 EVER，最后算铸出多少 LP。
+// 小池子价格冲击很大，不能用「按比例估」。
+const pcOut = (i, rI, rO) => { if (i <= 0n || rI <= 0n || rO <= 0n) return 0n; const f = i * 9975n; return (f * rO) / (rI * 10000n + f); };
 async function lpEstUnits(amt, useUsdt) {
-  const [res, t0, ts, price] = await Promise.all([R.pair.getReserves(), R.pair.token0(), R.pair.totalSupply(), R.guard.twapPrice()]);
-  const rV = t0.toLowerCase() === A.vault.toLowerCase() ? res[0] : res[1];
-  const vaultVal = useUsdt ? (amt * E18) / price : amt;
-  return (ts * vaultVal) / (2n * rV);
+  const [res, t0, ts] = await Promise.all([R.pair.getReserves(), R.pair.token0(), R.pair.totalSupply()]);
+  const v0 = t0.toLowerCase() === A.vault.toLowerCase();
+  const rV = v0 ? res[0] : res[1], rE = v0 ? res[1] : res[0];
+  let v = amt;
+  if (useUsdt) { const o = await amountsOut(amt, [A.usdt, A.wbnb, A.vault]); if (o === null) return 1n; v = (o * 96n) / 100n; }
+  let lo = 0n, hi = v;
+  for (let i = 0; i < 24; i++) {
+    const mid = (lo + hi) / 2n, midIn = (mid * 96n) / 100n, e = pcOut(midIn, rV, rE), rest = ((v - mid) * 96n) / 100n;
+    if (rest * (rE - e) > e * (rV + midIn)) lo = mid; else hi = mid;
+  }
+  const sp = (lo + hi) / 2n, rV2 = rV + (sp * 96n) / 100n, rest = ((v - sp) * 96n) / 100n;
+  return (ts * rest) / rV2;
 }
 async function doLpAdd() {
   let amt; try { amt = ethers.parseUnits(String(S.lpAmt || '0'), 18); } catch (e) { return toast(t('bad_amount'), 'err'); }
@@ -648,7 +726,7 @@ async function doLpAdd() {
   if (!(await ensureAllowance(tok, A.lpm, amt))) return;
   await ensureFresh();
   let minUnits = 1n;
-  try { minUnits = pctMul(await lpEstUnits(amt, S.lpUseUsdt), 0.5 * (1 - S.slip / 100)); if (minUnits < 1n) minUnits = 1n; } catch (e) {}
+  try { minUnits = pctMul(await lpEstUnits(amt, S.lpUseUsdt), 0.8 * (1 - S.slip / 100)); if (minUnits < 1n) minUnits = 1n; } catch (e) {}
   if (await runTx(() => W.lpm.add(amt, S.lpUseUsdt, minUnits, dl()), 'LP add ' + num(amt) + (S.lpUseUsdt ? ' USDT' : ' VAULT'))) {
     const uAmt = Number(ethers.formatUnits(S.lpUseUsdt ? amt : (amt * (S.d.spot || 0n)) / E18, 18)); lpInSet(lpInGet() + uAmt); await refresh();
   }
@@ -666,7 +744,9 @@ async function doLpRemove() {
     const est = vPart + (sold || 0n);
     min = pctMul(est, NET.removeAdj * (1 - S.slip / 100)); if (min < 1n) min = 1n;
   } catch (e) {}
-  if (await runTx(() => W.lpm.remove(u, min, dl()), 'LP remove ' + S.lpPct + '%')) { lpInSet(lpInGet() * (1 - S.lpPct / 100)); await refresh(); }
+  const vb = await safe(R.vault.balanceOf(S.account), 0n);
+  if (await runTx(() => W.lpm.remove(u, min, dl()), 'LP remove ' + S.lpPct + '%')) {
+    const va = await safe(R.vault.balanceOf(S.account), 0n); if (va > vb) toast(t('got_vault', { a: num(va - vb) }), 'ok', 9000); lpInSet(lpInGet() * (1 - S.lpPct / 100)); await refresh(); }
 }
 function maybeBonusModal() {
   if (S.bonusShown || !S.d.bonusMonths || !S.d.bonusMonths.length || S.page === 'rules') return;
@@ -692,7 +772,8 @@ document.addEventListener('click', async (ev) => {
   if (a === 'register') return doRegister();
   if (a === 'buytoday') return doBuyToday();
   if (a === 'sellopen') { S.sellOpen = !S.sellOpen; S.sellPct = 100; render(); return; }
-  if (a === 'hist') { S.histOpen = !S.histOpen; render(); return; }
+  if (a === 'hist') { S.histOpen = !S.histOpen; render(); if (S.histOpen && !S.hist) loadHistory(); return; }
+  if (a === 'histrefresh') { loadHistory(true); return; }
   if (a === 'sellto') { S.sellUsdt = v === '1'; render(); return; }
   if (a === 'sellpct') { S.sellPct = +v; render(); return; }
   if (a === 'sellgo') return doSell();
