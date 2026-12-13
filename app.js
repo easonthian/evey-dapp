@@ -73,8 +73,8 @@ const $ = (s, r) => (r || document).querySelector(s);
 // 底池还浅的时候，限制单笔金额（项目方自己加厚底池时，网址后面加 ?nolimit=1 即可不限）
 const NOLIMIT = /[?&]nolimit=1/.test(location.search);
 function poolU() { const d = S.d; return d.rVault && d.spot ? Number(ethers.formatUnits((2n * d.rVault * d.spot) / E18, 18)) : 0; }
-function maxBuyU() { return NOLIMIT ? Infinity : poolU() * 0.1; }
-function maxLpU() { return NOLIMIT ? Infinity : poolU() * 0.2; }
+function maxBuyU() { return Infinity; }
+function maxLpU() { return Infinity; }
 function lpAmtU() { const a = parseFloat(S.lpAmt) || 0, p = S.d.spot ? Number(ethers.formatUnits(S.d.spot, 18)) : 0; return S.lpUseUsdt ? a : a * p; }
 const fmtU = (x) => Math.floor(x * 100) / 100;
 const configured = !!(A.ever && A.entry && A.ledger && A.guard && A.dist && A.factory && A.bonus && A.lpm && A.nodes && A.pair && A.market);
@@ -443,7 +443,7 @@ function pageHome() {
     <div class="big-n">${num(m.income)} <small>/ ${num(cap)} U</small></div>${bar(pct)}
     <div class="row sm"><span class="muted">${t('invested', { x: num(m.invested) })}</span><span class="teal">${t('remain', { x: num(cap > m.income ? cap - m.income : 0n) })}</span></div></div>`;
   if (d.nodes > 0n) {
-    const ncap = d.nodes * 200n * E18;
+    const ncap = d.nodes * 300n * E18;
     h += `<div class="card"><div class="row muted sm"><span>${t('node_quota', { n: d.nodes })}</span><span>${t('dividend')}</span></div>
       <div class="big-n m">${num(d.nodeEarned)} <small>/ ${num(ncap)} U</small></div>${bar(ncap > 0n ? Number((d.nodeEarned * 10000n) / ncap) / 100 : 0, '#5EEAD4')}</div>`;
   }
@@ -536,7 +536,7 @@ function allocHtml(amt) {
 }
 function pageNode() {
   const d = S.d; const q = Math.max(1, parseInt(S.nodeQty) || 1);
-  const ncap = d.nodes * 200n * E18;
+  const ncap = d.nodes * 300n * E18;
   return `<div class="card"><div class="h3">${t('become_node')}</div><div class="muted sm" style="line-height:1.6">${t('node_desc')}</div>
     <div class="row"><span class="muted">${t('qty')}</span><span class="row g8" style="gap:10px"><button class="btn dark sq" data-act="nodeq" data-v="-1">−</button><b id="nq">${q}</b><button class="btn dark sq" data-act="nodeq" data-v="1">+</button></span><span id="nt">${t('total', { x: q * 100 })}</span></div>
     <div class="xs muted">${t('balance', { x: num(d.usdtBal) })}</div>
@@ -618,7 +618,7 @@ function pageRules() {
   const b = (h, p) => `<div class="card"><div class="h3">${t(h)}</div><div class="muted sm" style="line-height:1.7">${t(p)}</div></div>`;
   return `<div class="h2">${t('rules_title')}</div>${b('r1h', 'r1')}${b('r2h', 'r2')}${b('r3h', 'r3')}${b('r4h', 'r4')}<div class="xs muted" style="line-height:1.7">${t('r5')}</div><div class="xs muted center" style="text-align:center">EVER DApp ${VERSION}</div>`;
 }
-const VERSION = 'v14';
+const VERSION = 'v15';
 const HI = {
   ledger: new ethers.Interface(['event Registered(address indexed user,address indexed sponsor)', 'event Invested(address indexed user,uint32 round,uint256 amount,uint256 totalInvested)']),
   entry: new ethers.Interface(['event Bought(address indexed member,address indexed sponsor,uint256 amount,address order,uint256 burned,uint256 toMarketing,uint256 sponsorPaid,uint256 toBonus)']),
