@@ -38,7 +38,7 @@ const ABI = {
   nodes: ['function buy(uint256 count)'],
   lpm: ['function units(address) view returns (uint256)', 'function add(uint256 amount,bool useUsdt,uint256 minUnits,uint256 deadline)', 'function remove(uint256 u,uint256 minVaultOut,uint256 deadline)'],
   guard: [
-    'function twapPrice() view returns (uint256)', 'function spotPrice() view returns (uint256)', 'function obsMainTime() view returns (uint256)', 'function observe()',
+    'function twapPrice() view returns (uint256)', 'function spotPrice() view returns (uint256)', 'function obsMainTime() view returns (uint256)', 'function obsE() view returns (uint256)', 'function obsV() view returns (uint256)', 'function observe()',
     'function lpValueUsdt(uint256) view returns (uint256)', 'function everValueUsdt(uint256) view returns (uint256)',
     'function minEverForVault(uint256) view returns (uint256)', 'function minVaultForEver(uint256) view returns (uint256)',
   ],
@@ -50,7 +50,7 @@ const ABI = {
 const S = {
   lang: 'zh', page: 'home', account: null, signer: null, bp: null,
   d: {}, ready: false, loading: false,
-  sellOpen: false, sellUsdt: true, sellPct: 100, histOpen: false,
+  sellOpen: false, hOpen: {}, sellUsdt: true, sellPct: 100, histOpen: false,
   mode: 'auto', slip: 30,
   lpTab: 'add', lpUseUsdt: true, lpPct: 100,
   buyAmt: '', lpAmt: '', nodeQty: 1,
@@ -250,14 +250,30 @@ async function runTx(fn, label) {
   }
 }
 async function ensureFresh() {
-  // 价格记录要跟得上池子的变化。离上次记录满 5 分钟就更新一次（机器人在跑时，这一步会自动跳过）。
-  let can = false;
-  try { await W.guard.observe.staticCall(); can = true; } catch (e) {}
-  if (can) {
+  // 价格记录要跟得上池子的变化。离上次记录满 5 分钟才能更新；池子刚大变动、还不能更新时，自动等到可以更新再继续。
+  const upd = async () => {
     const id = toast(t('refresh_price'), 'info', 0);
     try { const r = await W.guard.observe(); await r.wait(); } catch (e) {}
     clearToast(id);
+  };
+  for (let round = 0; round < 3; round++) {
+    let oE = 0n, oV = 0n, oT = 0, rs, t0, now = 0;
+    try {
+      [oE, oV, oT, rs, t0] = await Promise.all([R.guard.obsE(), R.guard.obsV(), R.guard.obsMainTime().then(Number), R.pair.getReserves(), R.pair.token0()]);
+      now = (await rp.getBlock('latest')).timestamp;
+    } catch (e) { await upd(); return; }
+    if (now >= oT + 300) { await upd(); return; }
+    const v0 = t0.toLowerCase() === A.vault.toLowerCase();
+    const rV = v0 ? rs[0] : rs[1], rE = v0 ? rs[1] : rs[0];
+    let dev = 1;
+    if (oE > 0n && oV > 0n && rE > 0n) { const a = Number(rV) / Number(rE), b = Number(oV) / Number(oE); dev = a > b ? a / b : b / a; }
+    if (dev < 1.3) return;
+    const wait = Math.max(5, oT + 300 - now + 6);
+    const id = toast(t('wait_price', { s: wait }), 'info', 0);
+    await new Promise(r => setTimeout(r, wait * 1000));
+    clearToast(id);
   }
+  await upd();
 }
 async function ensureAllowance(token, spender, need) {
   const cur = await token.allowance(S.account, spender);
@@ -340,6 +356,7 @@ async function refresh() {
   finally { S.loading = false; }
   render();
   maybeBonusModal();
+  if (S.account && S.ready && !S.hist && !S.histLoading) loadHistory();
 }
 
 // ---- 团队（读 Registered 事件，本地缓存）
@@ -381,8 +398,8 @@ function nav() {
   return `<nav>${items.map(([k, l]) => `<a data-act="go" data-p="${k}" class="${S.page === k || (k === 'buy' && S.page === 'node') ? 'on' : ''}"><svg viewBox="0 0 24 24">${ICON[k]}</svg>${t(l)}</a>`).join('')}</nav>`;
 }
 function header() {
-  const net = S.account ? `<span class="pill" data-act="hist" style="cursor:pointer;color:var(--gold)">${t('history')}</span><span class="pill">${short(S.account)}</span>` : '';
-  return `<header><img src="logo.png" alt="EVER" class="logo"><div class="hr">${net}
+  const net = S.account ? `<span class="pill">${short(S.account)}</span>` : '';
+  return `<header><img src="logo.png" alt="EVER" class="logo"><span class="word3d" style="font-size:26px;margin-left:8px;flex:1">EVER</span><div class="hr">${net}
     <button class="globe" data-act="langmenu" aria-label="language"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#F5B942" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg></button></div></header>
     <div id="langmenu" class="langmenu" hidden>${LANGS.map(([c, n]) => `<div data-act="lang" data-l="${c}" class="${c === S.lang ? 'sel' : ''}">${n}</div>`).join('')}</div>`;
 }
@@ -392,8 +409,33 @@ function connectCard() {
 }
 function bar(pct, col) { return `<div class="bar"><div style="width:${Math.max(0, Math.min(100, pct))}%;background:${col || '#F5B942'}"></div></div>`; }
 
+function landing() {
+  const f = [['◎', 'f1h', 'f1p'], ['◆', 'f2h', 'f2p'], ['★', 'f3h', 'f3p'], ['▲', 'f4h', 'f4p']];
+  return `<div class="hero-top"><img src="logo.png" alt="EVER"><div class="word3d">EVER</div><div class="tag">${t('hero_tag')}</div></div>`
+    + f.map(([ic, h, p]) => `<div class="card"><div class="feat"><div class="ic">${ic}</div><div><b>${t(h)}</b><p>${t(p)}</p></div></div></div>`).join('') + connectCard();
+}
+function histCat(r) {
+  const [k, n] = r.k.split(':');
+  if (k === 'ledger') return n === 'Invested' ? 'buy' : 'reg';
+  if (k === 'entryRef') return 'ref';
+  if (k === 'lpm') return 'lp';
+  if (k === 'nodes') return 'node';
+  if (k === 'dist') return r.a[0] === '0' ? 'lpclaim' : r.a[0] === '2' ? 'nodeclaim' : 'holdclaim';
+  if (k === 'bonus') return 'bonus';
+  if (k === 'order') return n === 'Bought' ? 'daily' : 'sell';
+  return '';
+}
+function histBlock(titleKey, cats) {
+  const h = S.hist;
+  const rows = h ? h.rows.filter((r) => cats.includes(histCat(r))).map((r) => ({ r, tx: histText(r) })).filter((x) => x.tx) : [];
+  const open = S.hOpen[titleKey], lim = open ? 200 : 5;
+  const row = ({ r, tx }) => `<div class="hrow"><span style="flex:1">${esc(tx)}<div class="xs muted">${h.ts[r.b] ? new Date(h.ts[r.b] * 1000).toLocaleString(LOCALES[S.lang] || 'en-US') : '#' + r.b}</div></span><a target="_blank" rel="noopener" href="${NET.explorer}/tx/${esc(r.tx)}">${t('view')}</a></div>`;
+  return `<div class="card"><div class="row"><div class="h3">${t(titleKey)}</div><span class="tab sm-t" data-act="histrefresh">${t('h_refresh')}</span></div>
+    ${S.histLoading && !rows.length ? `<div class="muted center sm">${t('loading')}</div>` : rows.length ? rows.slice(0, lim).map(row).join('') : `<div class="muted center sm">${t('no_history')}</div>`}
+    ${rows.length > 5 ? `<div class="center" style="text-align:center"><span class="tab sm-t" data-act="histmore" data-v="${titleKey}">${open ? t('h_less') : t('h_more', { n: rows.length })}</span></div>` : ''}</div>`;
+}
 function pageHome() {
-  if (!S.account) return connectCard();
+  if (!S.account) return landing();
   const d = S.d; if (!S.ready || !d.m) return `<div class="card center muted">${t('loading')}</div>`;
   const m = d.m; let h = '';
   if (!m.registered) h += `<div class="card"><div class="muted sm">${t('register_hint')}</div><button class="btn dark" data-act="register" style="margin-top:10px">${t('register_btn')}</button></div>`;
@@ -426,8 +468,7 @@ function pageHome() {
     <div class="row"><span class="muted">${t('bonus_last')}</span><span class="teal">${num(d.bonusTotal || 0n)} U</span></div>
     <button class="btn dark" data-act="claimall" style="margin-top:6px">${t('claim_all')}</button></div>`;
   if (CHAIN_ID === 97) { const zh = S.lang === 'zh' || S.lang === 'tw'; h += `<div class="card"><div class="h3">${zh ? '测试币（仅测试网）' : 'Test tokens (testnet only)'}</div><div class="xs muted">${zh ? '领 10,000 测试 USDT 和 10,000 测试 VAULT。测试 BNB 要去水龙头领。' : 'Get 10,000 test USDT and VAULT. Test BNB comes from a faucet.'}</div><button class="btn dark" data-act="faucet">${zh ? '领取测试币' : 'Get test tokens'}</button></div>`; }
-  const link = location.origin + location.pathname + '?ref=' + S.account;
-  h += `<div class="card"><div class="h3">${t('invite_link')}</div><div class="row g8"><div class="link">${esc(link)}</div><button class="btn dark sm-b" data-act="copy" data-v="${esc(link)}">${t('copy')}</button></div></div>`;
+  h += histBlock('hs_daily', ['daily']) + histBlock('hs_sell', ['sell']) + histBlock('hs_claim', ['lpclaim', 'holdclaim', 'nodeclaim', 'bonus']);
   return h;
 }
 function divRow(label, amt, warn) {
@@ -470,7 +511,7 @@ function pageBuy() {
       <div class="row g8"><span class="tab ${!manual ? 'on' : ''}" data-act="mode" data-v="auto">${t('auto')}</span><span class="tab ${manual ? 'on' : ''}" data-act="mode" data-v="manual">${t('manual')}</span></div>
       <div class="xs muted">${t('mode_note')}</div></div>
     <div class="xs muted">${t('tax_note')}</div>
-    <button class="btn gold big" data-act="buygo">${t('confirm_buy')}</button>`;
+    <button class="btn gold big" data-act="buygo">${t('confirm_buy')}</button>` + histBlock('hs_buy', ['buy', 'reg']);
 }
 function buyLimText() { const a = parseFloat(S.buyAmt) || 0, m = maxBuyU(); return a > m ? t('limit_buy', { x: fmtU(m).toLocaleString(LOCALES[S.lang] || 'en-US') }) : ''; }
 function allocHtml(amt) {
@@ -490,7 +531,7 @@ function pageNode() {
     <div class="row"><span class="muted">${t('quota')}</span><span>${num(d.nodeEarned)} / ${num(ncap)} U</span></div>
     ${bar(ncap > 0n ? Number((d.nodeEarned * 10000n) / ncap) / 100 : 0, '#5EEAD4')}
     <button class="btn dark" data-act="claimnode" ${d.pNode > 0n ? '' : 'disabled'}>${t('claim_node')}</button></div>
-    <div class="xs muted">${t('node_note')}</div>`;
+    <div class="xs muted">${t('node_note')}</div>` + histBlock('hs_node', ['node', 'nodeclaim']);
 }
 function lpEstText() {
   const d = S.d, a = parseFloat(S.lpAmt) || 0; if (!a || !d.spot) return '';
@@ -526,6 +567,7 @@ function pageLp() {
     <div class="row"><span class="muted">${t('lp_div2')}</span><span>${num(d.pLP, 4)} VAULT</span></div>
     <button class="btn dark" data-act="claimlp" ${d.pLP > 0n ? '' : 'disabled'}>${t('claim_lp')}</button></div>
     <div class="xs muted" style="line-height:1.7">${t('lp_note')}</div>`;
+  h += histBlock('hs_lp', ['lp', 'lpclaim']);
   return h;
 }
 function pageTeam() {
@@ -533,7 +575,9 @@ function pageTeam() {
   const d = S.d; if (!S.ready) return `<div class="card center muted">${t('loading')}</div>`;
   const tm = S.team;
   const have = d.refsNow % 3;
+  const link = location.origin + location.pathname + '?ref=' + S.account;
   let h = `<div class="h2">${t('team_title')}</div>
+    <div class="card"><div class="h3">${t('invite_link')}</div><div class="row g8"><div class="link">${esc(link)}</div><button class="btn dark sm-b" data-act="copy" data-v="${esc(link)}">${t('copy')}</button></div></div>
     <div class="card"><div class="muted sm">${t('my_sponsor')}</div><div class="h3">${d.sponsor && d.sponsor !== ZERO ? esc(short(d.sponsor)) : t('none')}</div></div>
     <div class="row g10"><div class="card flex1"><div class="muted sm">${t('direct_cnt')}</div><div class="big-n m">${tm && tm.direct ? tm.direct.length : '…'} <small>${t('people')}</small></div></div>
     <div class="card flex1"><div class="muted sm">${t('team_cnt')}</div><div class="big-n m">${tm && tm.direct ? tm.total + tm.direct.length : '…'} <small>${t('people')}</small></div></div></div>
@@ -544,13 +588,14 @@ function pageTeam() {
   else if (tm && tm.direct) {
     h += `<div class="card"><div class="h3">${t('direct_list', { n: tm.direct.length })}</div>${tm.direct.map((x) => `<div class="row"><span>${short(x.u)}</span><span class="${x.bought ? 'teal' : 'muted'} sm">${x.bought ? t('bought') : t('registered')}</span></div>`).join('')}</div>`;
   } else h += `<div class="card muted center sm">${t('loading')}</div>`;
+  h += histBlock('hs_ref', ['ref']);
   return h;
 }
 function pageRules() {
   const b = (h, p) => `<div class="card"><div class="h3">${t(h)}</div><div class="muted sm" style="line-height:1.7">${t(p)}</div></div>`;
   return `<div class="h2">${t('rules_title')}</div>${b('r1h', 'r1')}${b('r2h', 'r2')}${b('r3h', 'r3')}${b('r4h', 'r4')}<div class="xs muted" style="line-height:1.7">${t('r5')}</div><div class="xs muted center" style="text-align:center">EVER DApp ${VERSION}</div>`;
 }
-const VERSION = 'v7';
+const VERSION = 'v9';
 const HI = {
   ledger: new ethers.Interface(['event Registered(address indexed user,address indexed sponsor)', 'event Invested(address indexed user,uint32 round,uint256 amount,uint256 totalInvested)']),
   entry: new ethers.Interface(['event Bought(address indexed member,address indexed sponsor,uint256 amount,address order,uint256 burned,uint256 toMarketing,uint256 sponsorPaid,uint256 toBonus)']),
@@ -640,7 +685,7 @@ function render() {
   else if (S.page === 'lp') body = pageLp();
   else if (S.page === 'team') body = pageTeam();
   else body = pageRules();
-  app.innerHTML = header() + `<main>${body}</main>` + nav() + bonusModalHtml() + histModalHtml() + '<div id="toasts"></div>';
+  app.innerHTML = header() + `<main>${body}</main>` + nav() + bonusModalHtml() + '<div id="toasts"></div>';
   drawToasts();
   if (keep) { const el = document.getElementById(keep.id); if (el) { el.focus(); try { el.setSelectionRange(keep.s, keep.s); } catch (e) {} } }
   if (S.sellOpen) estSell();
@@ -802,6 +847,7 @@ document.addEventListener('click', async (ev) => {
   if (a === 'sellopen') { S.sellOpen = !S.sellOpen; S.sellPct = 100; render(); return; }
   if (a === 'hist') { S.histOpen = !S.histOpen; render(); if (S.histOpen && !S.hist) loadHistory(); return; }
   if (a === 'histrefresh') { loadHistory(true); return; }
+  if (a === 'histmore') { S.hOpen[el.dataset.v] = !S.hOpen[el.dataset.v]; render(); return; }
   if (a === 'sellto') { S.sellUsdt = v === '1'; render(); return; }
   if (a === 'sellpct') { S.sellPct = +v; render(); return; }
   if (a === 'sellgo') return doSell();
