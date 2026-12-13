@@ -36,9 +36,16 @@ const ABI = {
     'function claim(uint256 month)',
   ],
   nodes: ['function buy(uint256 count)'],
+  market: [
+    'function count() view returns (uint256)',
+    'function page(uint256 from,uint256 n) view returns (address[] sellers,uint256[] lefts,uint256[] pricesU,uint256[] pricesV)',
+    'function list(uint256 amount,uint256 priceU,uint256 priceV) returns (uint256)',
+    'function buy(uint256 id,uint256 amount,bool useVault,uint256 maxTotal)',
+    'function cancel(uint256 id)',
+  ],
   lpm: ['function units(address) view returns (uint256)', 'function add(uint256 amount,bool useUsdt,uint256 minUnits,uint256 deadline)', 'function remove(uint256 u,uint256 minVaultOut,uint256 deadline)'],
   guard: [
-    'function twapPrice() view returns (uint256)', 'function spotPrice() view returns (uint256)', 'function obsMainTime() view returns (uint256)', 'function obsE() view returns (uint256)', 'function obsV() view returns (uint256)', 'function observe()',
+    'function twapPrice() view returns (uint256)', 'function spotPrice() view returns (uint256)', 'function s1() view returns (uint256 c1,uint256 c2,uint32 t32,uint256 t)', 'function observe()',
     'function lpValueUsdt(uint256) view returns (uint256)', 'function everValueUsdt(uint256) view returns (uint256)',
     'function minEverForVault(uint256) view returns (uint256)', 'function minVaultForEver(uint256) view returns (uint256)',
   ],
@@ -70,7 +77,7 @@ function maxBuyU() { return NOLIMIT ? Infinity : poolU() * 0.1; }
 function maxLpU() { return NOLIMIT ? Infinity : poolU() * 0.2; }
 function lpAmtU() { const a = parseFloat(S.lpAmt) || 0, p = S.d.spot ? Number(ethers.formatUnits(S.d.spot, 18)) : 0; return S.lpUseUsdt ? a : a * p; }
 const fmtU = (x) => Math.floor(x * 100) / 100;
-const configured = !!(A.ever && A.entry && A.ledger && A.guard && A.dist && A.factory && A.bonus && A.lpm && A.nodes && A.pair);
+const configured = !!(A.ever && A.entry && A.ledger && A.guard && A.dist && A.factory && A.bonus && A.lpm && A.nodes && A.pair && A.market);
 
 // ------------------------------------------------------------------ 语言
 function detectLang() {
@@ -142,7 +149,7 @@ function initContracts() {
   if (configured) {
     R.entry = mk(A.entry, ABI.entry, rp); R.ledger = mk(A.ledger, ABI.ledger, rp); R.factory = mk(A.factory, ABI.factory, rp);
     R.dist = mk(A.dist, ABI.dist, rp); R.bonus = mk(A.bonus, ABI.bonus, rp); R.nodes = mk(A.nodes, ABI.nodes, rp);
-    R.lpm = mk(A.lpm, ABI.lpm, rp); R.guard = mk(A.guard, ABI.guard, rp); R.pair = mk(A.pair, ABI.pair, rp);
+    R.market = mk(A.market, ABI.market, rp); R.lpm = mk(A.lpm, ABI.lpm, rp); R.guard = mk(A.guard, ABI.guard, rp); R.pair = mk(A.pair, ABI.pair, rp);
   }
 }
 // 写交易前，先用我们自己的节点算好 gas（并提前发现会失败的原因）。
@@ -170,7 +177,7 @@ function initSigner() {
   W = {
     usdt: wrapW(mk(A.usdt, ERC20)), vault: wrapW(mk(A.vault, ERC20)),
     entry: wrapW(mk(A.entry, ABI.entry)), dist: wrapW(mk(A.dist, ABI.dist)), bonus: wrapW(mk(A.bonus, ABI.bonus)), nodes: wrapW(mk(A.nodes, ABI.nodes)),
-    lpm: wrapW(mk(A.lpm, ABI.lpm)), guard: wrapW(mk(A.guard, ABI.guard)),
+    market: wrapW(mk(A.market, ABI.market)), ever: wrapW(mk(A.ever, ERC20)), lpm: wrapW(mk(A.lpm, ABI.lpm)), guard: wrapW(mk(A.guard, ABI.guard)),
   };
 }
 const orderW = (addr) => wrapW(new ethers.Contract(addr, ABI.order, S.signer));
@@ -255,30 +262,11 @@ async function runTx(fn, label) {
   }
 }
 async function ensureFresh() {
-  // 价格记录要跟得上池子的变化。离上次记录满 5 分钟才能更新；池子刚大变动、还不能更新时，自动等到可以更新再继续。
-  const upd = async () => {
-    const id = toast(t('refresh_price'), 'info', 0);
-    try { const r = await W.guard.observe(); await r.wait(); } catch (e) {}
-    clearToast(id);
-  };
-  for (let round = 0; round < 3; round++) {
-    let oE = 0n, oV = 0n, oT = 0, rs, t0, now = 0;
-    try {
-      [oE, oV, oT, rs, t0] = await Promise.all([R.guard.obsE(), R.guard.obsV(), R.guard.obsMainTime().then(Number), R.pair.getReserves(), R.pair.token0()]);
-      now = (await rp.getBlock('latest')).timestamp;
-    } catch (e) { await upd(); return; }
-    if (now >= oT + 300) { await upd(); return; }
-    const v0 = t0.toLowerCase() === A.vault.toLowerCase();
-    const rV = v0 ? rs[0] : rs[1], rE = v0 ? rs[1] : rs[0];
-    let dev = 1;
-    if (oE > 0n && oV > 0n && rE > 0n) { const a = Number(rV) / Number(rE), b = Number(oV) / Number(oE); dev = a > b ? a / b : b / a; }
-    if (dev < 1.3) return;
-    const wait = Math.max(5, oT + 300 - now + 6);
-    const id = toast(t('wait_price', { s: wait }), 'info', 0);
-    await new Promise(r => setTimeout(r, wait * 1000));
-    clearToast(id);
-  }
-  await upd();
+  // 主池不再需要快照。只有 VAULT 价格（30 分钟平均价）过期时才更新一次。
+  try { await R.guard.twapPrice(); return; } catch (e) {}
+  const id = toast(t('refresh_price'), 'info', 0);
+  try { const r = await W.guard.observe(); await r.wait(); } catch (e) {}
+  clearToast(id);
 }
 async function ensureAllowance(token, spender, need) {
   const cur = await token.allowance(S.account, spender);
@@ -297,8 +285,9 @@ const todayNum = () => Math.floor(Date.now() / 1000 / 86400);
 async function loadPublic() {
   if (!configured) return;
   const d = S.d;
-  d.obs = Number(await safe(R.guard.obsMainTime(), 0n));
-  d.botOk = Math.floor(Date.now() / 1000) - d.obs < 30 * 60;
+  const s1 = await safe(R.guard.s1(), null);
+  d.obs = s1 ? Number(s1.t) : 0;
+  d.botOk = Math.floor(Date.now() / 1000) - d.obs < 90 * 60;
   d.price = await safe(R.guard.twapPrice(), 0n);
   const rs = await safe(R.pair.getReserves(), null), t0 = await safe(R.pair.token0(), null);
   if (rs && t0) { const v0 = t0.toLowerCase() === A.vault.toLowerCase(); d.rVault = v0 ? rs[0] : rs[1]; d.rEver = v0 ? rs[1] : rs[0]; }
@@ -363,6 +352,7 @@ async function refresh() {
   render();
   maybeBonusModal();
   if (S.account && S.ready && !S.hist && !S.histLoading) loadHistory();
+  if (S.page === 'market' && S.account && S.ready && !S.mkt) loadMarket();
 }
 
 // ---- 团队（读 Registered 事件，本地缓存）
@@ -401,7 +391,7 @@ const ICON = {
   rules: '<path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11"/>' };
 function nav() {
   const items = [['home', 'nav_home'], ['buy', 'nav_buy'], ['lp', 'nav_lp'], ['team', 'nav_team'], ['rules', 'nav_rules']];
-  return `<nav>${items.map(([k, l]) => `<a data-act="go" data-p="${k}" class="${S.page === k || (k === 'buy' && S.page === 'node') ? 'on' : ''}"><svg viewBox="0 0 24 24">${ICON[k]}</svg>${t(l)}</a>`).join('')}</nav>`;
+  return `<nav>${items.map(([k, l]) => `<a data-act="go" data-p="${k}" class="${S.page === k || (k === 'buy' && (S.page === 'node' || S.page === 'market')) ? 'on' : ''}"><svg viewBox="0 0 24 24">${ICON[k]}</svg>${t(l)}</a>`).join('')}</nav>`;
 }
 function header() {
   const net = S.account ? `<span class="pill">${short(S.account)}</span>` : '';
@@ -428,6 +418,7 @@ function histCat(r) {
   if (k === 'nodes') return 'node';
   if (k === 'dist') return r.a[0] === '0' ? 'lpclaim' : r.a[0] === '2' ? 'nodeclaim' : 'holdclaim';
   if (k === 'bonus') return 'bonus';
+  if (k === 'mkt' || k === 'mktbuy' || k === 'mktsell') return 'market';
   if (k === 'order') return n === 'Bought' ? 'daily' : 'sell';
   return '';
 }
@@ -515,7 +506,7 @@ function sellPanel(total) {
 }
 function slipRow() { return ''; }
 function pageBuy() {
-  const tabs = `<div class="row g8"><span class="tab ${S.page === 'buy' ? 'on' : ''}" data-act="go" data-p="buy">${t('buy_ever')}</span><span class="tab ${S.page === 'node' ? 'on' : ''}" data-act="go" data-p="node">${t('buy_node')}</span></div>`;
+  const tabs = `<div class="row g8"><span class="tab ${S.page === 'buy' ? 'on' : ''}" data-act="go" data-p="buy">${t('buy_ever')}</span><span class="tab ${S.page === 'node' ? 'on' : ''}" data-act="go" data-p="node">${t('buy_node')}</span><span class="tab ${S.page === 'market' ? 'on' : ''}" data-act="go" data-p="market">${t('market')}</span></div>`;
   if (!S.account) return tabs + connectCard();
   const d = S.d; if (!S.ready) return tabs + `<div class="card center muted">${t('loading')}</div>`;
   if (S.page === 'node') return tabs + pageNode();
@@ -627,7 +618,7 @@ function pageRules() {
   const b = (h, p) => `<div class="card"><div class="h3">${t(h)}</div><div class="muted sm" style="line-height:1.7">${t(p)}</div></div>`;
   return `<div class="h2">${t('rules_title')}</div>${b('r1h', 'r1')}${b('r2h', 'r2')}${b('r3h', 'r3')}${b('r4h', 'r4')}<div class="xs muted" style="line-height:1.7">${t('r5')}</div><div class="xs muted center" style="text-align:center">EVER DApp ${VERSION}</div>`;
 }
-const VERSION = 'v13';
+const VERSION = 'v14';
 const HI = {
   ledger: new ethers.Interface(['event Registered(address indexed user,address indexed sponsor)', 'event Invested(address indexed user,uint32 round,uint256 amount,uint256 totalInvested)']),
   entry: new ethers.Interface(['event Bought(address indexed member,address indexed sponsor,uint256 amount,address order,uint256 burned,uint256 toMarketing,uint256 sponsorPaid,uint256 toBonus)']),
@@ -636,6 +627,7 @@ const HI = {
   nodes: new ethers.Interface(['event NodeBought(address indexed buyer,uint256 count,uint256 paid)']),
   dist: new ethers.Interface(['event Claimed(uint8 indexed book,address indexed user,uint256 paid,uint256 toPlatform)']),
   bonus: new ethers.Interface(['event Claimed(uint256 indexed month,address indexed member,uint256 paid,uint256 toPlatform)']),
+  market: new ethers.Interface(['event Listed(uint256 indexed id,address indexed seller,uint256 amount,uint256 priceU,uint256 priceV)', 'event Bought(uint256 indexed id,address indexed buyer,address indexed seller,uint256 amount,bool paidVault,uint256 cost,uint256 buyerFee,uint256 sellerFee)', 'event Cancelled(uint256 indexed id,address indexed seller,uint256 returned)']),
 };
 const pad = (a) => ethers.zeroPadValue(a, 32);
 async function loadHistory(force) {
@@ -661,6 +653,10 @@ async function loadHistory(force) {
           q(A.nodes, [ev(HI.nodes, 'NodeBought'), mt], HI.nodes, 'nodes'),
           q(A.dist, [ev(HI.dist, 'Claimed'), null, mt], HI.dist, 'dist'),
           q(A.bonus, [ev(HI.bonus, 'Claimed'), null, mt], HI.bonus, 'bonus'),
+          q(A.market, [ev(HI.market, 'Listed'), null, mt], HI.market, 'mkt'),
+          q(A.market, [ev(HI.market, 'Cancelled'), null, mt], HI.market, 'mkt'),
+          q(A.market, [ev(HI.market, 'Bought'), null, mt], HI.market, 'mktbuy'),
+          q(A.market, [ev(HI.market, 'Bought'), null, null, mt], HI.market, 'mktsell'),
         ];
         if (orders.length) jobsQ.push(q(orders, [[ev(HI.order, 'Bought'), ev(HI.order, 'Sold'), ev(HI.order, 'Settled')]], HI.order, 'order'));
         await Promise.all(jobsQ);
@@ -689,6 +685,10 @@ function histText(r) {
   if (kind === 'nodes') return t('h_node', { a: a[1], b: n(2) });
   if (kind === 'dist') return t('h_claim' + a[0], { a: n(2, 4) });
   if (kind === 'bonus') return t('h_bonus', { a: n(2) });
+  if (kind === 'mkt' && name === 'Listed') return t('h_mk_list', { a: n(2, 0), b: n(3, 8) });
+  if (kind === 'mkt') return t('h_mk_cancel', { a: n(2, 0) });
+  if (kind === 'mktbuy') return t('h_mk_buy', { a: n(3, 0), b: n(5, a[4] === 'true' ? 4 : 2), c: a[4] === 'true' ? 'VAULT' : 'U' });
+  if (kind === 'mktsell') return t('h_mk_sell', { a: n(3, 0), b: n(5, a[4] === 'true' ? 4 : 2), c: a[4] === 'true' ? 'VAULT' : 'U' });
   if (kind === 'order' && name === 'Bought') return t('h_daily', { a: n(1, 3), b: n(2, 0) });
   if (kind === 'order' && name === 'Sold') return t('h_sold', { a: n(0, 0), b: n(3, a[1] === 'true' ? 2 : 4), c: a[1] === 'true' ? 'U' : 'VAULT' });
   if (kind === 'order') return t('h_settled', { a: n(0, 0) });
@@ -707,12 +707,114 @@ function bonusModalHtml() {
     <div class="big-n">${num(b.amount)} <small>USDT</small></div><div class="muted sm">${t('bonus_detail', { s: b.shares })}</div>
     <button class="btn gold big" data-act="bonusclaim" data-m="${b.month}">${t('claim')}</button><button class="btn dark" data-act="bonuslater" style="margin-top:8px">${t('later')}</button></div></div>`;
 }
+// ------------------------------------------------------------------ 市场（挂卖）
+const MFEE = 250n; // 2.5%
+const M1 = 1_000_000n; // 价格按「每 100 万 EVER」显示
+function mktUnit(p) { return p * M1; } // 每 1 EVER 的 wei 价 → 每 100 万 EVER
+async function loadMarket() {
+  if (!configured) return;
+  S.mkt = S.mkt || { items: [], loading: false };
+  S.mkt.loading = true; render();
+  try {
+    const cnt = Number(await R.market.count()), from = Math.max(0, cnt - 200), items = [];
+    for (let f = from; f < cnt; f += 100) {
+      const r = await R.market.page(f, Math.min(100, cnt - f));
+      r.sellers.forEach((sl, i) => items.push({ id: f + i, seller: sl, left: r.lefts[i], pU: r.pricesU[i], pV: r.pricesV[i] }));
+    }
+    S.mkt.items = items.filter((x) => x.left > 0n).reverse();
+  } catch (e) { S.mkt.err = true; }
+  S.mkt.loading = false; render();
+}
+function mkCost(it, amtWei, vault) { const p = vault ? it.pV : it.pU; const c = (amtWei * p + E18 - 1n) / E18; return { cost: c, total: c + (c * MFEE) / 10000n, get: c - (c * MFEE) / 10000n }; }
+function mktAmt(id) { try { return ethers.parseUnits(String((S.mbuy || {})['a' + id] || '0') || '0', 18); } catch (e) { return 0n; } }
+function mktPayVault(it) { const v = (S.mbuy || {})['v' + it.id]; if (v === undefined) return !(it.pU > 0n); return v === 1 && it.pV > 0n; }
+function mktBuyInfo(it) {
+  const a = mktAmt(it.id), vt = mktPayVault(it);
+  if (a <= 0n) return '';
+  if (a > it.left) return t('mk_too_many');
+  const c = mkCost(it, a, vt);
+  return t('mk_you_pay', { x: num(c.total, vt ? 4 : 2), c: vt ? 'VAULT' : 'U' });
+}
+function mktCard(it) {
+  const mine = S.account && it.seller.toLowerCase() === S.account.toLowerCase();
+  const prices = (it.pU > 0n ? `<span class="teal">${num(mktUnit(it.pU), 8)} U</span>` : '') + (it.pU > 0n && it.pV > 0n ? ' · ' : '') + (it.pV > 0n ? `<span class="teal">${num(mktUnit(it.pV), 8)} VAULT</span>` : '');
+  let h = `<div class="card gold-b"><div class="row"><b>${num(it.left, 0)} EVER</b><span class="xs muted">#${it.id} · ${mine ? t('mk_mine') : short(it.seller)}</span></div>
+    <div class="row sm"><span class="muted">${t('mk_per_m')}</span><span>${prices}</span></div>`;
+  if (mine) h += `<button class="btn dark" data-act="mkcancel" data-id="${it.id}">${t('mk_cancel')}</button>`;
+  else {
+    const vt = mktPayVault(it);
+    h += `<div class="row g8">${it.pU > 0n ? `<span class="tab sm-t ${!vt ? 'on' : ''}" data-act="mkpay" data-id="${it.id}" data-v="0">${t('mk_pay_u')}</span>` : ''}${it.pV > 0n ? `<span class="tab sm-t ${vt ? 'on' : ''}" data-act="mkpay" data-id="${it.id}" data-v="1">${t('mk_pay_v')}</span>` : ''}</div>
+      <div class="inp"><input id="mb${it.id}" inputmode="decimal" placeholder="${t('mk_amt_ph')}" value="${esc((S.mbuy || {})['a' + it.id] || '')}"><span class="tab sm-t" data-act="mkall" data-id="${it.id}">MAX</span></div>
+      <div class="xs muted" id="mbi${it.id}">${esc(mktBuyInfo(it))}</div>
+      <button class="btn gold big" data-act="mkbuy" data-id="${it.id}">${t('mk_buy')}</button>`;
+  }
+  return h + '</div>';
+}
+function mktSellInfo() {
+  let a = 0n, pu = 0n, pv = 0n;
+  try { a = ethers.parseUnits(String(S.msell.a || '0') || '0', 18); } catch (e) {}
+  try { pu = ethers.parseUnits(String(S.msell.pu || '0') || '0', 18); } catch (e) {}
+  try { pv = ethers.parseUnits(String(S.msell.pv || '0') || '0', 18); } catch (e) {}
+  const parts = [];
+  if (a > 0n && pu > 0n) { const c = ((a * (pu / M1)) / E18); parts.push(t('mk_get', { x: num((c * (10000n - MFEE)) / 10000n, 2), c: 'U' })); }
+  if (a > 0n && pv > 0n) { const c = ((a * (pv / M1)) / E18); parts.push(t('mk_get', { x: num((c * (10000n - MFEE)) / 10000n, 4), c: 'VAULT' })); }
+  return parts.join(' · ');
+}
+function mktAutoV() {
+  // VAULT 价 = U 价 ÷ VAULT 的 U 价格（自动算，也可以自己改）
+  const sp = S.d.spot; if (!sp || sp === 0n) return;
+  try { const pu = ethers.parseUnits(String(S.msell.pu || '0') || '0', 18); if (pu <= 0n) { S.msell.pv = ''; return; } S.msell.pv = ethers.formatUnits((pu * E18) / sp, 18).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, ''); } catch (e) {}
+}
+function pageMarket() {
+  const tabs = `<div class="row g8"><span class="tab" data-act="go" data-p="buy">${t('buy_ever')}</span><span class="tab" data-act="go" data-p="node">${t('buy_node')}</span><span class="tab on" data-act="go" data-p="market">${t('market')}</span></div>`;
+  if (!S.account) return tabs + connectCard();
+  if (!S.ready) return tabs + `<div class="card center muted">${t('loading')}</div>`;
+  S.msell = S.msell || { a: '', pu: '', pv: '', vEdited: false };
+  const d = S.d, m = S.mkt || { items: [], loading: false };
+  let h = tabs + `<div class="card gold-b"><div class="h3">${t('mk_sell_title')}</div>
+    <div class="row sm"><span class="muted">${t('mk_my_ever')}</span><span>${num(d.everBal || 0n, 0)} EVER</span></div>
+    <div class="inp"><input id="msa" inputmode="decimal" placeholder="${t('mk_amt_ph')}" value="${esc(S.msell.a)}"><span class="tab sm-t" data-act="mksmax">MAX</span></div>
+    <div class="xs muted">${t('mk_price_u')}</div>
+    <div class="inp"><input id="mspu" inputmode="decimal" placeholder="0" value="${esc(S.msell.pu)}"><span class="muted">U</span></div>
+    <div class="xs muted">${t('mk_price_v')}</div>
+    <div class="inp"><input id="mspv" inputmode="decimal" placeholder="0" value="${esc(S.msell.pv)}"><span class="muted">VAULT</span></div>
+    <div class="xs muted" id="msinfo">${esc(mktSellInfo())}</div>
+    <div class="xs muted">${t('mk_fee_note')}</div>
+    <button class="btn gold big" data-act="mklist">${t('mk_list')}</button></div>`;
+  h += `<div class="row"><div class="h3">${t('mk_open')}</div><span class="tab sm-t" data-act="mkrefresh">${t('h_refresh')}</span></div>`;
+  h += m.loading && !m.items.length ? `<div class="card center muted">${t('loading')}</div>` : m.items.length ? m.items.map(mktCard).join('') : `<div class="card center muted">${t('mk_none')}</div>`;
+  h += histBlock('hs_market', ['market']);
+  return h;
+}
+async function doMkList() {
+  const ms = S.msell || {};
+  let a, pu = 0n, pv = 0n;
+  try { a = ethers.parseUnits(String(ms.a || '0') || '0', 18); pu = ethers.parseUnits(String(ms.pu || '0') || '0', 18); pv = ethers.parseUnits(String(ms.pv || '0') || '0', 18); } catch (e) { return toast(t('bad_amount'), 'err'); }
+  pu = pu / M1; pv = pv / M1; // 界面是每 100 万 EVER，合约是每 1 EVER
+  if (a <= 0n || (pu <= 0n && pv <= 0n)) return toast(t('bad_amount'), 'err');
+  if (a > (S.d.everBal || 0n)) return toast(t('no_balance'), 'err');
+  if (!(await ensureAllowance(R.ever, A.market, a))) return;
+  if (await runTx(() => W.market.list(a, pu, pv), 'Market list ' + num(a, 0) + ' EVER')) { S.msell = { a: '', pu: '', pv: '' }; await refresh(); await loadMarket(); }
+}
+async function doMkBuy(id) {
+  const it = (S.mkt.items || []).find((x) => x.id === id); if (!it) return;
+  const a = mktAmt(id), vt = mktPayVault(it);
+  if (a <= 0n || a > it.left) return toast(t('bad_amount'), 'err');
+  const c = mkCost(it, a, vt);
+  if (c.total > (vt ? S.d.vaultBal : S.d.usdtBal)) return toast(t('no_balance'), 'err');
+  if (!(await ensureAllowance(vt ? R.vault : R.usdt, A.market, c.total))) return;
+  if (await runTx(() => W.market.buy(id, a, vt, c.total), 'Market buy ' + num(a, 0) + ' EVER')) { S.mbuy = {}; await refresh(); await loadMarket(); }
+}
+async function doMkCancel(id) {
+  if (await runTx(() => W.market.cancel(id), 'Market cancel #' + id)) { await refresh(); await loadMarket(); }
+}
 function render() {
   const app = $('#app'); if (!app) return;
   const ae = document.activeElement; const keep = ae && ae.id ? { id: ae.id, s: ae.selectionStart } : null;
   let body = '';
   const wrongChain = S.account && S.chainOk === false;
   if (S.page === 'home') body = pageHome();
+  else if (S.page === 'market') body = pageMarket();
   else if (S.page === 'buy' || S.page === 'node') body = pageBuy();
   else if (S.page === 'lp') body = pageLp();
   else if (S.page === 'team') body = pageTeam();
@@ -866,7 +968,7 @@ document.addEventListener('click', async (ev) => {
   const a = el.dataset.act, v = el.dataset.v;
   if (a === 'langmenu') { menu.hidden = !menu.hidden; S.langOpen = !menu.hidden; return; }
   if (a === 'lang') { const v = el.dataset.l; S.lang = v; S.langOpen = false; try { localStorage.setItem('ever_lang', v); } catch (e) {} document.documentElement.lang = LOCALES[v]; render(); return; }
-  if (a === 'go') { S.page = el.dataset.p; S.sellOpen = false; location.hash = '#' + S.page; render(); window.scrollTo(0, 0); if (S.page === 'team' && S.account && !S.team) loadTeam(); return; }
+  if (a === 'go') { S.page = el.dataset.p; S.sellOpen = false; location.hash = '#' + S.page; render(); window.scrollTo(0, 0); if (S.page === 'team' && S.account && !S.team) loadTeam(); if (S.page === 'market') loadMarket(); return; }
   if (a === 'connect') return connect();
   if (a === 'copy') { try { await navigator.clipboard.writeText(el.dataset.v); } catch (e) {} toast(t('copied'), 'ok', 1500); return; }
   if (a === 'faucet') {
@@ -891,6 +993,13 @@ document.addEventListener('click', async (ev) => {
   if (a === 'claimnode') { if (await runTx(() => W.dist.claimNode(), 'Claim NODE')) await refresh(); return; }
   if (a === 'claimlp') { if (await runTx(() => W.dist.claimLP(), 'Claim LP')) await refresh(); return; }
   if (a === 'claimall') return doClaimAll();
+  if (a === 'mkrefresh') return loadMarket();
+  if (a === 'mklist') return doMkList();
+  if (a === 'mkbuy') return doMkBuy(+el.dataset.id);
+  if (a === 'mkcancel') return doMkCancel(+el.dataset.id);
+  if (a === 'mkpay') { S.mbuy = S.mbuy || {}; S.mbuy['v' + el.dataset.id] = +v; render(); return; }
+  if (a === 'mkall') { const it = (S.mkt.items || []).find((x) => x.id === +el.dataset.id); if (it) { S.mbuy = S.mbuy || {}; S.mbuy['a' + it.id] = ethers.formatUnits(it.left, 18).replace(/\.0$/, ''); render(); } return; }
+  if (a === 'mksmax') { S.msell = S.msell || {}; S.msell.a = ethers.formatUnits(S.d.everBal || 0n, 18).replace(/\.0$/, ''); render(); return; }
   if (a === 'lptab') { S.lpTab = v; render(); return; }
   if (a === 'lptoken') { S.lpUseUsdt = v === '1'; render(); return; }
   if (a === 'lppct') { S.lpPct = +v; S.lpRemU = ''; render(); return; }
@@ -904,6 +1013,10 @@ document.addEventListener('input', (ev) => {
   const id = ev.target.id;
   if (id === 'amt') { S.buyAmt = ev.target.value; const al = $('#alloc'); if (al) al.innerHTML = allocHtml(parseFloat(S.buyAmt) || 0); const bl = $('#buylim'); if (bl) bl.textContent = buyLimText(); }
   else if (id === 'lprem') { S.lpRemU = ev.target.value; const w = $('#remwarn'), e3 = $('#remest'); if (w) w.textContent = remWarn(); if (e3) e3.textContent = remEst(); document.querySelectorAll('[data-act=lppct]').forEach((x) => x.classList.remove('on')); }
+  else if (id === 'msa') { S.msell.a = ev.target.value; const e4 = $('#msinfo'); if (e4) e4.textContent = mktSellInfo(); }
+  else if (id === 'mspu') { S.msell.pu = ev.target.value; if (!S.msell.vEdited) { mktAutoV(); const pv = $('#mspv'); if (pv) pv.value = S.msell.pv; } const e4 = $('#msinfo'); if (e4) e4.textContent = mktSellInfo(); }
+  else if (id === 'mspv') { S.msell.pv = ev.target.value; S.msell.vEdited = true; const e4 = $('#msinfo'); if (e4) e4.textContent = mktSellInfo(); }
+  else if (/^mb\d+$/.test(id)) { S.mbuy = S.mbuy || {}; const n = id.slice(2); S.mbuy['a' + n] = ev.target.value; const it = (S.mkt.items || []).find((x) => x.id === +n); const e5 = $('#mbi' + n); if (e5 && it) e5.textContent = mktBuyInfo(it); }
   else if (id === 'lpamt') { S.lpAmt = ev.target.value; const e2 = $('#lpest'); if (e2) e2.textContent = lpEstText(); }
 });
 
@@ -913,7 +1026,7 @@ async function boot() {
   const q = new URLSearchParams(location.search).get('ref');
   if (q && ethers.isAddress(q)) { try { localStorage.setItem('ever_ref', ethers.getAddress(q)); } catch (e) {} }
   const h = (location.hash || '').replace('#', '');
-  if (['home', 'buy', 'node', 'lp', 'team', 'rules'].includes(h)) S.page = h;
+  if (['home', 'buy', 'node', 'market', 'lp', 'team', 'rules'].includes(h)) S.page = h;
   initContracts();
   render();
   hookWallet();
