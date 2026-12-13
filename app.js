@@ -52,7 +52,7 @@ const S = {
   d: {}, ready: false, loading: false,
   sellOpen: false, hOpen: {}, sellUsdt: true, sellPct: 100, histOpen: false,
   mode: 'auto', slip: 30,
-  lpTab: 'add', lpUseUsdt: true, lpPct: 100,
+  lpTab: 'add', lpUseUsdt: true, lpPct: 100, lpRemU: '',
   buyAmt: '', lpAmt: '', nodeQty: 1,
   team: null, bonusModal: null,
   toasts: [],
@@ -128,7 +128,12 @@ function drawToasts() {
 // ------------------------------------------------------------------ 合约对象
 let rp, R = {}, W = {};
 function initContracts() {
-  rp = new ethers.JsonRpcProvider(NET.rpc, CHAIN_ID, { staticNetwork: true, batchMaxCount: 20 });
+  // 多个节点备用：第一个失败或太慢，自动换下一个
+  const urls = NET.rpcs && NET.rpcs.length ? NET.rpcs : [NET.rpc];
+  const mkp = (u) => new ethers.JsonRpcProvider(u, CHAIN_ID, { staticNetwork: true, batchMaxCount: 10 });
+  rp = urls.length > 1
+    ? new ethers.FallbackProvider(urls.map((u, i) => ({ provider: mkp(u), priority: i + 1, weight: 1, stallTimeout: 2000 })), CHAIN_ID, { quorum: 1 })
+    : mkp(urls[0]);
   const mk = (addr, abi, runner) => new ethers.Contract(addr, abi, runner);
   R = {
     usdt: mk(A.usdt, ERC20, rp), vault: mk(A.vault, ERC20, rp), ever: mk(A.ever || ZERO, ERC20, rp),
@@ -399,9 +404,9 @@ function nav() {
 }
 function header() {
   const net = S.account ? `<span class="pill">${short(S.account)}</span>` : '';
-  return `<header><img src="logo.png" alt="EVER" class="logo"><span class="word3d" style="font-size:26px;margin-left:8px;flex:1">EVER</span><div class="hr">${net}
+  return `<header><img src="logo.png" alt="EVER" class="logo"><img src="ever-word.png" alt="EVER" class="wordimg"><div class="hr">${net}
     <button class="globe" data-act="langmenu" aria-label="language"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#F5B942" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg></button></div></header>
-    <div id="langmenu" class="langmenu" hidden>${LANGS.map(([c, n]) => `<div data-act="lang" data-l="${c}" class="${c === S.lang ? 'sel' : ''}">${n}</div>`).join('')}</div>`;
+    <div id="langmenu" class="langmenu" ${S.langOpen ? '' : 'hidden'}>${LANGS.map(([c, n]) => `<div data-act="lang" data-l="${c}" class="${c === S.lang ? 'sel' : ''}">${n}</div>`).join('')}</div>`;
 }
 function connectCard() {
   if (!configured) return `<div class="card"><div class="warn">${t('not_ready')}</div></div>`;
@@ -411,7 +416,7 @@ function bar(pct, col) { return `<div class="bar"><div style="width:${Math.max(0
 
 function landing() {
   const f = [['◎', 'f1h', 'f1p'], ['◆', 'f2h', 'f2p'], ['★', 'f3h', 'f3p'], ['▲', 'f4h', 'f4p']];
-  return `<div class="hero-top"><img src="logo.png" alt="EVER"><div class="word3d">EVER</div><div class="tag">${t('hero_tag')}</div></div>`
+  return `<div class="hero-top"><img src="logo.png" alt="EVER" class="hero-ring"><img src="ever-word.png" alt="EVER" class="hero-word"><div class="tag">${t('hero_tag')}</div></div>`
     + f.map(([ic, h, p]) => `<div class="card"><div class="feat"><div class="ic">${ic}</div><div><b>${t(h)}</b><p>${t(p)}</p></div></div></div>`).join('') + connectCard();
 }
 function histCat(r) {
@@ -539,6 +544,10 @@ function lpEstText() {
   if (u > m) return t('limit_lp', { x: fmtU(m).toLocaleString(LOCALES[S.lang] || 'en-US') });
   return t('lp_worth', { x: u.toLocaleString(LOCALES[S.lang] || 'en-US', { maximumFractionDigits: 2 }) }) + ' · ' + t('lp_get', { x: (u * (S.lpUseUsdt ? 0.96 : 1)).toLocaleString(LOCALES[S.lang] || 'en-US', { maximumFractionDigits: 2 }) });
 }
+function lpTotU() { return S.d && S.d.lpVal ? parseFloat(ethers.formatUnits(S.d.lpVal, 18)) : 0; }
+function remBps() { const v = parseFloat(S.lpRemU), tot = lpTotU(); if (v > 0 && tot > 0) return Math.min(10000, Math.max(1, Math.round((v / tot) * 10000))); return S.lpPct * 100; }
+function remWarn() { const v = parseFloat(S.lpRemU), tot = lpTotU(); return v > tot && tot > 0 ? t('rem_max', { x: tot.toLocaleString(LOCALES[S.lang] || 'en-US', { maximumFractionDigits: 2 }) }) : ''; }
+function remEst() { return t('lp_back', { x: num((S.d.lpVal * BigInt(remBps()) * 93n) / 1000000n) }); }
 function pageLp() {
   if (!S.account) return `<div class="h2">${t('lp_title')}</div>` + connectCard();
   const d = S.d; if (!S.ready) return `<div class="card center muted">${t('loading')}</div>`;
@@ -555,9 +564,13 @@ function pageLp() {
       <div class="xs muted">${t('lp_add_note')}</div>${slipRow()}
       <button class="btn gold big" data-act="lpadd" ${reg ? '' : 'disabled'}>${t('confirm_add')}</button></div>`;
   } else if (d.units > 0n) {
-    h += `<div class="card"><div class="row g8">${[25, 50, 75, 100].map((p) => `<span class="tab sm-t ${S.lpPct === p ? 'on' : ''}" data-act="lppct" data-v="${p}">${p}%</span>`).join('')}</div>
-      <div class="row"><span class="muted">${t('remove_pct')}</span><b>${S.lpPct}%</b></div>${slipRow()}
-      <div class="xs teal">${t('lp_back', { x: num((d.lpVal * BigInt(S.lpPct) * 93n) / 10000n) })}</div>
+    const totU = lpTotU(), bps = remBps();
+    h += `<div class="card"><label class="muted sm" for="lprem">${t('rem_amt')}</label>
+      <div class="inp"><input id="lprem" inputmode="decimal" placeholder="0" value="${esc(S.lpRemU)}"><span class="muted">U</span><span class="tab sm-t" data-act="lpmax">MAX</span></div>
+      <div class="xs muted">${t('rem_have', { x: num(d.lpVal) })}</div>
+      <div class="row g8">${[25, 50, 75, 100].map((p) => `<span class="tab sm-t ${!S.lpRemU && S.lpPct === p ? 'on' : ''}" data-act="lppct" data-v="${p}">${p}%</span>`).join('')}</div>
+      <div class="xs warn" id="remwarn">${remWarn()}</div>
+      <div class="xs teal" id="remest">${remEst()}</div>
       <div class="xs muted">${t('min_note')}</div>
       <button class="btn gold big" data-act="lprem">${t('confirm_remove')}</button></div>`;
   } else h += `<div class="card muted center">${t('no_lp')}</div>`;
@@ -595,7 +608,7 @@ function pageRules() {
   const b = (h, p) => `<div class="card"><div class="h3">${t(h)}</div><div class="muted sm" style="line-height:1.7">${t(p)}</div></div>`;
   return `<div class="h2">${t('rules_title')}</div>${b('r1h', 'r1')}${b('r2h', 'r2')}${b('r3h', 'r3')}${b('r4h', 'r4')}<div class="xs muted" style="line-height:1.7">${t('r5')}</div><div class="xs muted center" style="text-align:center">EVER DApp ${VERSION}</div>`;
 }
-const VERSION = 'v9';
+const VERSION = 'v12';
 const HI = {
   ledger: new ethers.Interface(['event Registered(address indexed user,address indexed sponsor)', 'event Invested(address indexed user,uint32 round,uint256 amount,uint256 totalInvested)']),
   entry: new ethers.Interface(['event Bought(address indexed member,address indexed sponsor,uint256 amount,address order,uint256 burned,uint256 toMarketing,uint256 sponsorPaid,uint256 toBonus)']),
@@ -805,7 +818,7 @@ async function doLpAdd() {
   }
 }
 async function doLpRemove() {
-  const d = S.d; const u = (d.units * BigInt(S.lpPct)) / 100n; if (u <= 0n) return;
+  const d = S.d; const u = (d.units * BigInt(remBps())) / 10000n; if (u <= 0n) return;
   await ensureFresh();
   let min = 1n;
   try {
@@ -818,8 +831,8 @@ async function doLpRemove() {
     min = pctMul(est, NET.removeAdj * (1 - S.slip / 100)); if (min < 1n) min = 1n;
   } catch (e) {}
   const vb = await safe(R.vault.balanceOf(S.account), 0n);
-  if (await runTx(() => W.lpm.remove(u, min, dl()), 'LP remove ' + S.lpPct + '%')) {
-    const va = await safe(R.vault.balanceOf(S.account), 0n); if (va > vb) toast(t('got_vault', { a: num(va - vb) }), 'ok', 9000); lpInSet(lpInGet() * (1 - S.lpPct / 100)); await refresh(); }
+  if (await runTx(() => W.lpm.remove(u, min, dl()), 'LP remove ' + (remBps() / 100) + '%')) {
+    const va = await safe(R.vault.balanceOf(S.account), 0n); if (va > vb) toast(t('got_vault', { a: num(va - vb) }), 'ok', 9000); lpInSet(lpInGet() * (1 - remBps() / 10000)); S.lpRemU = ''; await refresh(); }
 }
 function maybeBonusModal() {
   if (S.bonusShown || !S.d.bonusMonths || !S.d.bonusMonths.length || S.page === 'rules') return;
@@ -830,10 +843,10 @@ function maybeBonusModal() {
 document.addEventListener('click', async (ev) => {
   const el = ev.target.closest('[data-act]');
   const menu = $('#langmenu');
-  if (!el) { if (menu && !menu.hidden && !ev.target.closest('.langmenu')) menu.hidden = true; return; }
+  if (!el) { if (menu && !menu.hidden && !ev.target.closest('.langmenu')) { menu.hidden = true; S.langOpen = false; } return; }
   const a = el.dataset.act, v = el.dataset.v;
-  if (a === 'langmenu') { menu.hidden = !menu.hidden; return; }
-  if (a === 'lang') { const v = el.dataset.l; S.lang = v; try { localStorage.setItem('ever_lang', v); } catch (e) {} document.documentElement.lang = LOCALES[v]; render(); return; }
+  if (a === 'langmenu') { menu.hidden = !menu.hidden; S.langOpen = !menu.hidden; return; }
+  if (a === 'lang') { const v = el.dataset.l; S.lang = v; S.langOpen = false; try { localStorage.setItem('ever_lang', v); } catch (e) {} document.documentElement.lang = LOCALES[v]; render(); return; }
   if (a === 'go') { S.page = el.dataset.p; S.sellOpen = false; location.hash = '#' + S.page; render(); window.scrollTo(0, 0); if (S.page === 'team' && S.account && !S.team) loadTeam(); return; }
   if (a === 'connect') return connect();
   if (a === 'copy') { try { await navigator.clipboard.writeText(el.dataset.v); } catch (e) {} toast(t('copied'), 'ok', 1500); return; }
@@ -861,7 +874,8 @@ document.addEventListener('click', async (ev) => {
   if (a === 'claimall') return doClaimAll();
   if (a === 'lptab') { S.lpTab = v; render(); return; }
   if (a === 'lptoken') { S.lpUseUsdt = v === '1'; render(); return; }
-  if (a === 'lppct') { S.lpPct = +v; render(); return; }
+  if (a === 'lppct') { S.lpPct = +v; S.lpRemU = ''; render(); return; }
+  if (a === 'lpmax') { S.lpRemU = ''; S.lpPct = 100; render(); return; }
   if (a === 'lpadd') return doLpAdd();
   if (a === 'lprem') return doLpRemove();
   if (a === 'bonusclaim') { S.bonusModal = null; render(); if (await runTx(() => W.bonus.claim(+el.dataset.m), 'Claim bonus')) await refresh(); return; }
@@ -870,6 +884,7 @@ document.addEventListener('click', async (ev) => {
 document.addEventListener('input', (ev) => {
   const id = ev.target.id;
   if (id === 'amt') { S.buyAmt = ev.target.value; const al = $('#alloc'); if (al) al.innerHTML = allocHtml(parseFloat(S.buyAmt) || 0); const bl = $('#buylim'); if (bl) bl.textContent = buyLimText(); }
+  else if (id === 'lprem') { S.lpRemU = ev.target.value; const w = $('#remwarn'), e3 = $('#remest'); if (w) w.textContent = remWarn(); if (e3) e3.textContent = remEst(); document.querySelectorAll('[data-act=lppct]').forEach((x) => x.classList.remove('on')); }
   else if (id === 'lpamt') { S.lpAmt = ev.target.value; const e2 = $('#lpest'); if (e2) e2.textContent = lpEstText(); }
 });
 

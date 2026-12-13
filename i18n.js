@@ -526,3 +526,18 @@ tw: {
   };
   Object.keys(T).forEach((l) => Object.assign(window.I18N[l], T[l]));
 })();
+(function () {
+  const T = {
+    zh: { rem_amt: '我要提取多少 U 的池子', rem_have: '我的 LP 现值：{x} U', rem_max: '最多只能提 {x} U' },
+    tw: { rem_amt: '我要提取多少 U 的池子', rem_have: '我的 LP 現值：{x} U', rem_max: '最多只能提 {x} U' },
+    en: { rem_amt: 'How many U of liquidity to remove', rem_have: 'My LP value now: {x} U', rem_max: 'You can remove at most {x} U' },
+    ms: { rem_amt: 'Berapa U kecairan untuk dikeluarkan', rem_have: 'Nilai LP saya kini: {x} U', rem_max: 'Maksimum yang boleh dikeluarkan {x} U' },
+    hi: { rem_amt: 'कितने U की लिक्विडिटी निकालनी है', rem_have: 'मेरे LP का मूल्य: {x} U', rem_max: 'अधिकतम {x} U निकाल सकते हैं' },
+    vi: { rem_amt: 'Muốn rút bao nhiêu U thanh khoản', rem_have: 'Giá trị LP hiện tại: {x} U', rem_max: 'Tối đa chỉ rút được {x} U' },
+    th: { rem_amt: 'ต้องการถอนสภาพคล่องกี่ U', rem_have: 'มูลค่า LP ตอนนี้: {x} U', rem_max: 'ถอนได้สูงสุด {x} U' },
+    ja: { rem_amt: '引き出す流動性（U）', rem_have: '現在のLP評価額：{x} U', rem_max: '最大 {x} U まで引き出せます' },
+    ko: { rem_amt: '출금할 유동성(U)', rem_have: '현재 LP 가치: {x} U', rem_max: '최대 {x} U까지 출금할 수 있습니다' },
+    id: { rem_amt: 'Berapa U likuiditas yang ditarik', rem_have: 'Nilai LP saya sekarang: {x} U', rem_max: 'Maksimal yang bisa ditarik {x} U' },
+  };
+  Object.keys(T).forEach((l) => Object.assign(window.I18N[l], T[l]));
+})();

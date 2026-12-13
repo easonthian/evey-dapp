@@ -6,6 +6,7 @@ window.EVER_CONFIG = {
     97: {
       name: 'BSC Testnet', chainIdHex: '0x61',
       rpc: 'https://bsc-testnet-rpc.publicnode.com',
+      rpcs: ['https://bsc-testnet-rpc.publicnode.com', 'https://data-seed-prebsc-1-s1.binance.org:8545', 'https://data-seed-prebsc-2-s1.binance.org:8545', 'https://bsc-testnet.drpc.org'],
       explorer: 'https://testnet.bscscan.com',
       currency: { name: 'tBNB', symbol: 'tBNB', decimals: 18 },
       startBlock: 148003294,
@@ -32,6 +33,7 @@ window.EVER_CONFIG = {
     56: {
       name: 'BNB Smart Chain', chainIdHex: '0x38',
       rpc: 'https://bsc-dataseed.binance.org',
+      rpcs: ['https://bsc-dataseed.binance.org', 'https://bsc-rpc.publicnode.com', 'https://bsc-dataseed1.defibit.io', 'https://bsc-dataseed1.ninicoin.io', 'https://bsc.drpc.org'],
       explorer: 'https://bscscan.com',
       currency: { name: 'BNB', symbol: 'BNB', decimals: 18 },
       startBlock: 0,
