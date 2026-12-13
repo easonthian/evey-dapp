@@ -541,3 +541,18 @@ tw: {
   };
   Object.keys(T).forEach((l) => Object.assign(window.I18N[l], T[l]));
 })();
+(function () {
+  const T = {
+    zh: { asset_title: '我的资产（合计价值）', asset_usdt: '钱包 USDT', asset_vault: '钱包 VAULT', asset_ever: '我的 EVER（订单+钱包）', asset_lp: '我的 LP 池', asset_div: '可提取分红' },
+    tw: { asset_title: '我的資產（合計價值）', asset_usdt: '錢包 USDT', asset_vault: '錢包 VAULT', asset_ever: '我的 EVER（訂單+錢包）', asset_lp: '我的 LP 池', asset_div: '可提取分紅' },
+    en: { asset_title: 'My assets (total value)', asset_usdt: 'Wallet USDT', asset_vault: 'Wallet VAULT', asset_ever: 'My EVER (orders + wallet)', asset_lp: 'My LP pool', asset_div: 'Dividends to claim' },
+    ms: { asset_title: 'Aset saya (jumlah nilai)', asset_usdt: 'USDT dompet', asset_vault: 'VAULT dompet', asset_ever: 'EVER saya (pesanan + dompet)', asset_lp: 'Kolam LP saya', asset_div: 'Dividen untuk dituntut' },
+    hi: { asset_title: 'मेरी संपत्ति (कुल मूल्य)', asset_usdt: 'वॉलेट USDT', asset_vault: 'वॉलेट VAULT', asset_ever: 'मेरे EVER (ऑर्डर + वॉलेट)', asset_lp: 'मेरा LP पूल', asset_div: 'निकालने योग्य लाभांश' },
+    vi: { asset_title: 'Tài sản của tôi (tổng giá trị)', asset_usdt: 'USDT trong ví', asset_vault: 'VAULT trong ví', asset_ever: 'EVER của tôi (đơn + ví)', asset_lp: 'Pool LP của tôi', asset_div: 'Cổ tức có thể rút' },
+    th: { asset_title: 'สินทรัพย์ของฉัน (มูลค่ารวม)', asset_usdt: 'USDT ในกระเป๋า', asset_vault: 'VAULT ในกระเป๋า', asset_ever: 'EVER ของฉัน (ออเดอร์ + กระเป๋า)', asset_lp: 'พูล LP ของฉัน', asset_div: 'เงินปันผลที่ถอนได้' },
+    ja: { asset_title: '私の資産（合計評価額）', asset_usdt: 'ウォレットのUSDT', asset_vault: 'ウォレットのVAULT', asset_ever: '私のEVER（注文＋ウォレット）', asset_lp: '私のLPプール', asset_div: '受取可能な配当' },
+    ko: { asset_title: '내 자산 (총 가치)', asset_usdt: '지갑 USDT', asset_vault: '지갑 VAULT', asset_ever: '내 EVER (주문 + 지갑)', asset_lp: '내 LP 풀', asset_div: '출금 가능한 배당' },
+    id: { asset_title: 'Aset saya (total nilai)', asset_usdt: 'USDT dompet', asset_vault: 'VAULT dompet', asset_ever: 'EVER saya (pesanan + dompet)', asset_lp: 'Pool LP saya', asset_div: 'Dividen yang bisa ditarik' },
+  };
+  Object.keys(T).forEach((l) => Object.assign(window.I18N[l], T[l]));
+})();

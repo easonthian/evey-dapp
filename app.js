@@ -314,6 +314,7 @@ async function loadUser() {
     safe(R.dist.weight(0, u), 0n), safe(R.dist.weight(1, u), 0n),
     safe(R.lpm.units(u), 0n), safe(R.factory.ordersOf(u), []), safe(R.bonus.currentMonth(), 0n), safe(R.bonus.nextToSettle(), 0n),
   ]);
+  d.everBal = await safe(R.ever.balanceOf(u), 0n);
   d.m = m; d.usdtBal = usdtBal; d.vaultBal = vaultBal; d.nodes = nodes; d.nodeEarned = earned;
   d.pLP = pLP; d.pHold = pHold; d.pNode = pNode; d.units = units; d.month = Number(month); d.nextSettle = Number(nextSettle);
   const [lpVal, holdVal, lpTotal] = await Promise.all([
@@ -444,6 +445,7 @@ function pageHome() {
   const d = S.d; if (!S.ready || !d.m) return `<div class="card center muted">${t('loading')}</div>`;
   const m = d.m; let h = '';
   if (!m.registered) h += `<div class="card"><div class="muted sm">${t('register_hint')}</div><button class="btn dark" data-act="register" style="margin-top:10px">${t('register_btn')}</button></div>`;
+  h += assetsCard(d);
   const cap = m.invested * 2n;
   const pct = cap > 0n ? Number((m.income * 10000n) / cap) / 100 : 0;
   h += `<div class="card"><div class="row muted sm"><span>${t('quota_title')}</span><span>${t('round', { n: m.round })}</span></div>
@@ -475,6 +477,23 @@ function pageHome() {
   if (CHAIN_ID === 97) { const zh = S.lang === 'zh' || S.lang === 'tw'; h += `<div class="card"><div class="h3">${zh ? '测试币（仅测试网）' : 'Test tokens (testnet only)'}</div><div class="xs muted">${zh ? '领 10,000 测试 USDT 和 10,000 测试 VAULT。测试 BNB 要去水龙头领。' : 'Get 10,000 test USDT and VAULT. Test BNB comes from a faucet.'}</div><button class="btn dark" data-act="faucet">${zh ? '领取测试币' : 'Get test tokens'}</button></div>`; }
   h += histBlock('hs_daily', ['daily']) + histBlock('hs_sell', ['sell']) + histBlock('hs_claim', ['lpclaim', 'holdclaim', 'nodeclaim', 'bonus']);
   return h;
+}
+function assetsCard(d) {
+  const spot = d.spot || 0n, uv = (v) => (v * spot) / E18;
+  const live = (d.orders || []).filter((o) => !o.settled);
+  const everTot = live.reduce((x, o) => x + o.tracked, 0n) + (d.everBal || 0n);
+  const everU = d.everUsd ? d.everUsd(everTot) : 0n;
+  const vaultU = uv(d.vaultBal || 0n), lpU = d.lpVal || 0n;
+  const divV = (d.pLP || 0n) + (d.pHold || 0n) + (d.pNode || 0n), divU = uv(divV);
+  const total = (d.usdtBal || 0n) + vaultU + everU + lpU + divU;
+  const row = (k, a, u) => `<div class="row"><span class="muted">${t(k)}</span><span>${a}<div class="xs teal" style="text-align:right">≈ ${num(u)} U</div></span></div>`;
+  return `<div class="card hero"><div class="row muted sm"><span>${t('asset_title')}</span></div>
+    <div class="big-n">${num(total)} <small>U</small></div>
+    ${row('asset_usdt', num(d.usdtBal || 0n) + ' USDT', d.usdtBal || 0n)}
+    ${row('asset_vault', num(d.vaultBal || 0n) + ' VAULT', vaultU)}
+    ${row('asset_ever', num(everTot, 0) + ' EVER', everU)}
+    ${row('asset_lp', '', lpU)}
+    ${row('asset_div', num(divV, 4) + ' VAULT', divU)}</div>`;
 }
 function divRow(label, amt, warn) {
   return `<div class="row"><span class="muted">${label}</span><span>${num(amt, 4)} VAULT${warn ? `<div class="xs muted">${t('need200')}</div>` : ''}</span></div>`;
@@ -608,7 +627,7 @@ function pageRules() {
   const b = (h, p) => `<div class="card"><div class="h3">${t(h)}</div><div class="muted sm" style="line-height:1.7">${t(p)}</div></div>`;
   return `<div class="h2">${t('rules_title')}</div>${b('r1h', 'r1')}${b('r2h', 'r2')}${b('r3h', 'r3')}${b('r4h', 'r4')}<div class="xs muted" style="line-height:1.7">${t('r5')}</div><div class="xs muted center" style="text-align:center">EVER DApp ${VERSION}</div>`;
 }
-const VERSION = 'v12';
+const VERSION = 'v13';
 const HI = {
   ledger: new ethers.Interface(['event Registered(address indexed user,address indexed sponsor)', 'event Invested(address indexed user,uint32 round,uint256 amount,uint256 totalInvested)']),
   entry: new ethers.Interface(['event Bought(address indexed member,address indexed sponsor,uint256 amount,address order,uint256 burned,uint256 toMarketing,uint256 sponsorPaid,uint256 toBonus)']),
