@@ -25,6 +25,7 @@ window.EVER_CONFIG = {
         lpm: '0x3173A0c9a58f5bA334825a4979945a936406fb11',
         nodes: '0xED98b6f9B166cDbd889d65397DdD9a0d5430AF0C',
         market: '0x44A34DFED70cf69a6abA4f4579CAD9b3B365B6c9',
+        swap: '0x1946368d2C2A3484fB14277c943e252b9F4d8eC9',
         usdt: '0xE9E8c0bD28Fd9286194aDB6eB94171F5ffc582A5',
         vault: '0x202Ad3Ad70Cf93630295803061a98aFac3a6c5b2',
         wbnb: '0xae13d989daC2f0dEbFf460aC112a837C89BAa7cd',
@@ -40,7 +41,7 @@ window.EVER_CONFIG = {
       startBlock: 0,
       buyAdj: 0.88, sellAdj: 0.88, removeAdj: 0.75,
       a: {
-        ever: '', pair: '', guard: '', ledger: '', dist: '', factory: '', bonus: '', entry: '', lpm: '', nodes: '', market: '',
+        ever: '', pair: '', guard: '', ledger: '', dist: '', factory: '', bonus: '', entry: '', lpm: '', nodes: '', market: '', swap: '',
         usdt: '0x55d398326f99059fF775485246999027B3197955',
         vault: '0xDC5Dfd5Ca7FA66a29e1EBECDA410566BcAA07777',
         wbnb: '0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c',

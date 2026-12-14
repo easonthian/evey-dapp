@@ -101,6 +101,15 @@ function num(wei, dp) {
   const v = Number(ethers.formatUnits(wei || 0n, 18));
   return v.toLocaleString(LOCALES[S.lang] || 'en-US', { maximumFractionDigits: dp == null ? 2 : dp });
 }
+// 数字输入容错：1,000 / 1,000.5 / 0,5 / 全角数字 都能认
+function nn(v) {
+  let x = String(v == null ? '' : v).trim().replace(/\s/g, '').replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).replace(/。/g, '.').replace(/，/g, ',');
+  if (/^\d{1,3}(,\d{3})+(\.\d*)?$/.test(x)) x = x.replace(/,/g, '');
+  else x = x.replace(/,/g, '.');
+  const i = x.indexOf('.'); if (i >= 0) x = x.slice(0, i + 1) + x.slice(i + 1).replace(/\./g, '');
+  return x;
+}
+function numS(v, dp) { return v > 0n && v < 10n ** 16n ? num(v, 8) : num(v, dp); }
 const short = (a) => (a ? a.slice(0, 6) + '…' + a.slice(-4) : '');
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -410,8 +419,36 @@ function landing() {
   return `<div class="hero-top"><img src="logo.png" alt="EVER" class="hero-ring"><img src="ever-word.png" alt="EVER" class="hero-word"><div class="tag">${t('hero_tag')}</div></div>`
     + f.map(([ic, h, p]) => `<div class="card"><div class="feat"><div class="ic">${ic}</div><div><b>${t(h)}</b><p>${t(p)}</p></div></div></div>`).join('') + connectCard();
 }
+const lc = (x) => String(x || '').toLowerCase();
+function cpOf(r) { return lc(r.a[0]) === lc(S.account) ? r.a[1] : r.a[0]; }
+function cpName(ad) {
+  const x = lc(ad);
+  if (x === lc(A.entry)) return t('cp_entry');
+  if (x === lc(A.lpm)) return t('cp_lpm');
+  if (x === lc(A.market)) return t('cp_market');
+  if (x === lc(A.nodes)) return t('cp_nodes');
+  if (x === lc(A.dist)) return t('cp_dist');
+  if (x === lc(A.bonus)) return t('cp_bonus');
+  if (x === lc(A.pair)) return t('cp_pair');
+  if (x === lc(A.swap || '')) return t('cp_swap');
+  if (x === lc(A.factory)) return t('cp_factory');
+  if ((S.d.orders || []).some((o) => lc(o.addr) === x)) return t('cp_order');
+  return short(ad);
+}
+function flowCat(r) {
+  const x = lc(cpOf(r));
+  if (x === lc(A.entry) || x === lc(A.factory) || x === lc(A.swap || '')) return 'f_buy';
+  if (x === lc(A.lpm) || x === lc(A.pair)) return 'f_lp';
+  if (x === lc(A.nodes)) return 'f_node';
+  if (x === lc(A.market)) return 'f_mkt';
+  if (x === lc(A.dist) || x === lc(A.bonus)) return 'f_claim';
+  if ((S.d.orders || []).some((o) => lc(o.addr) === x)) return 'f_order';
+  return 'f_other';
+}
+function tokSym(ad) { const x = lc(ad); return x === lc(A.usdt) ? 'USDT' : x === lc(A.vault) ? 'VAULT' : x === lc(A.ever) ? 'EVER' : '?'; }
 function histCat(r) {
   const [k, n] = r.k.split(':');
+  if (k === 'tr') return flowCat(r);
   if (k === 'ledger') return n === 'Invested' ? 'buy' : 'reg';
   if (k === 'entryRef') return 'ref';
   if (k === 'lpm') return 'lp';
@@ -430,6 +467,21 @@ function histBlock(titleKey, cats) {
   return `<div class="card"><div class="row"><div class="h3">${t(titleKey)}</div><span class="tab sm-t" data-act="histrefresh">${t('h_refresh')}</span></div>
     ${S.histLoading && !rows.length ? `<div class="muted center sm">${t('loading')}</div>` : rows.length ? rows.slice(0, lim).map(row).join('') : `<div class="muted center sm">${t('no_history')}</div>`}
     ${rows.length > 5 ? `<div class="center" style="text-align:center"><span class="tab sm-t" data-act="histmore" data-v="${titleKey}">${open ? t('h_less') : t('h_more', { n: rows.length })}</span></div>` : ''}</div>`;
+}
+function flowBlock(titleKey, cats, showSum) {
+  const h = S.hist, tok = S.flowTok || 'all';
+  const all = h ? h.rows.filter((r) => r.k.startsWith('tr:') && cats.includes(flowCat(r)) && BigInt(r.a[2]) > 0n) : [];
+  const sum = { USDT: [0n, 0n], VAULT: [0n, 0n], EVER: [0n, 0n] };
+  all.forEach((r) => { const s2 = tokSym(r.tk); if (!sum[s2]) return; if (lc(r.a[0]) === lc(S.account)) sum[s2][1] += BigInt(r.a[2]); else sum[s2][0] += BigInt(r.a[2]); });
+  const rows = all.filter((r) => tok === 'all' || tokSym(r.tk) === tok.toUpperCase());
+  const open = S.hOpen[titleKey], lim = open ? 300 : 8;
+  const row = (r) => `<div class="hrow"><span style="flex:1">${esc(histText(r))}<div class="xs muted">${h.ts[r.b] ? new Date(h.ts[r.b] * 1000).toLocaleString(LOCALES[S.lang] || 'en-US') : '#' + r.b}</div></span><a target="_blank" rel="noopener" href="${NET.explorer}/tx/${esc(r.tx)}">${t('view')}</a></div>`;
+  const tabs = showSum ? `<div class="row g8">${['all', 'usdt', 'vault', 'ever'].map((k) => `<span class="tab sm-t ${tok === k ? 'on' : ''}" data-act="flowtok" data-v="${k}">${k === 'all' ? t('flow_all') : k.toUpperCase()}</span>`).join('')}</div>` : '';
+  const sumH = showSum ? `<div class="xs muted" style="margin:6px 0">${['USDT', 'VAULT', 'EVER'].map((k) => `${k}: <span class="teal">+${num(sum[k][0], k === 'EVER' ? 0 : 4)}</span> / <span class="warn">−${num(sum[k][1], k === 'EVER' ? 0 : 4)}</span>`).join('<br>')}</div>` : '';
+  return `<div class="card"><div class="row"><div class="h3">${t(titleKey)}</div><span class="tab sm-t" data-act="histrefresh">${t('h_refresh')}</span></div>
+    <div class="xs muted">${t('flow_note')}</div>${tabs}${sumH}
+    ${S.histLoading && !rows.length ? `<div class="muted center sm">${t('loading')}</div>` : rows.length ? rows.slice(0, lim).map(row).join('') : `<div class="muted center sm">${t('no_history')}</div>`}
+    ${rows.length > 8 ? `<div class="center" style="text-align:center"><span class="tab sm-t" data-act="histmore" data-v="${titleKey}">${open ? t('h_less') : t('h_more', { n: rows.length })}</span></div>` : ''}</div>`;
 }
 function pageHome() {
   if (!S.account) return landing();
@@ -466,7 +518,7 @@ function pageHome() {
     <div class="row"><span class="muted">${t('bonus_last')}</span><span class="teal">${num(d.bonusTotal || 0n)} U</span></div>
     <button class="btn dark" data-act="claimall" style="margin-top:6px">${t('claim_all')}</button></div>`;
   if (CHAIN_ID === 97) { const zh = S.lang === 'zh' || S.lang === 'tw'; h += `<div class="card"><div class="h3">${zh ? '测试币（仅测试网）' : 'Test tokens (testnet only)'}</div><div class="xs muted">${zh ? '领 10,000 测试 USDT 和 10,000 测试 VAULT。测试 BNB 要去水龙头领。' : 'Get 10,000 test USDT and VAULT. Test BNB comes from a faucet.'}</div><button class="btn dark" data-act="faucet">${zh ? '领取测试币' : 'Get test tokens'}</button></div>`; }
-  h += histBlock('hs_daily', ['daily']) + histBlock('hs_sell', ['sell']) + histBlock('hs_claim', ['lpclaim', 'holdclaim', 'nodeclaim', 'bonus']);
+  h += flowBlock('hs_flow', ['f_buy', 'f_lp', 'f_node', 'f_mkt', 'f_claim', 'f_order', 'f_other'], true) + histBlock('hs_daily', ['daily']) + histBlock('hs_sell', ['sell']) + histBlock('hs_claim', ['lpclaim', 'holdclaim', 'nodeclaim', 'bonus']);
   return h;
 }
 function assetsCard(d) {
@@ -526,7 +578,7 @@ function pageBuy() {
       <div class="row g8"><span class="tab ${!manual ? 'on' : ''}" data-act="mode" data-v="auto">${t('auto')}</span><span class="tab ${manual ? 'on' : ''}" data-act="mode" data-v="manual">${t('manual')}</span></div>
       <div class="xs muted">${t('mode_note')}</div></div>
     <div class="xs muted">${t('tax_note')}</div>
-    <button class="btn gold big" data-act="buygo">${t('confirm_buy')}</button>` + histBlock('hs_buy', ['buy', 'reg']);
+    <button class="btn gold big" data-act="buygo">${t('confirm_buy')}</button>` + histBlock('hs_buy', ['buy', 'reg']) + flowBlock('hs_flow_buy', ['f_buy']);
 }
 function buyLimText() { const a = parseFloat(S.buyAmt) || 0, m = maxBuyU(); return a > m ? t('limit_buy', { x: fmtU(m).toLocaleString(LOCALES[S.lang] || 'en-US') }) : ''; }
 function allocHtml(amt) {
@@ -546,7 +598,7 @@ function pageNode() {
     <div class="row"><span class="muted">${t('quota')}</span><span>${num(d.nodeEarned)} / ${num(ncap)} U</span></div>
     ${bar(ncap > 0n ? Number((d.nodeEarned * 10000n) / ncap) / 100 : 0, '#5EEAD4')}
     <button class="btn dark" data-act="claimnode" ${d.pNode > 0n ? '' : 'disabled'}>${t('claim_node')}</button></div>
-    <div class="xs muted">${t('node_note')}</div>` + histBlock('hs_node', ['node', 'nodeclaim']);
+    <div class="xs muted">${t('node_note')}</div>` + histBlock('hs_node', ['node', 'nodeclaim']) + flowBlock('hs_flow_node', ['f_node']);
 }
 function lpEstText() {
   const d = S.d, a = parseFloat(S.lpAmt) || 0; if (!a || !d.spot) return '';
@@ -596,7 +648,7 @@ function pageLp() {
     <div class="row"><span class="muted">${t('lp_div2')}</span><span>${num(d.pLP, 4)} VAULT</span></div>
     <button class="btn dark" data-act="claimlp" ${d.pLP > 0n ? '' : 'disabled'}>${t('claim_lp')}</button></div>
     <div class="xs muted" style="line-height:1.7">${t('lp_note')}</div>`;
-  h += histBlock('hs_lp', ['lp', 'lpclaim']);
+  h += histBlock('hs_lp', ['lp', 'lpclaim']) + flowBlock('hs_flow_lp', ['f_lp']);
   return h;
 }
 function pageTeam() {
@@ -624,7 +676,7 @@ function pageRules() {
   const b = (h, p) => `<div class="card"><div class="h3">${t(h)}</div><div class="muted sm" style="line-height:1.7">${t(p)}</div></div>`;
   return `<div class="h2">${t('rules_title')}</div>${b('r1h', 'r1')}${b('r2h', 'r2')}${b('r3h', 'r3')}${b('r4h', 'r4')}<div class="xs muted" style="line-height:1.7">${t('r5')}</div><div class="xs muted center" style="text-align:center">EVER DApp ${VERSION}</div>`;
 }
-const VERSION = 'v17';
+const VERSION = 'v18';
 const HI = {
   ledger: new ethers.Interface(['event Registered(address indexed user,address indexed sponsor)', 'event Invested(address indexed user,uint32 round,uint256 amount,uint256 totalInvested)']),
   entry: new ethers.Interface(['event Bought(address indexed member,address indexed sponsor,uint256 amount,address order,uint256 burned,uint256 toMarketing,uint256 sponsorPaid,uint256 toBonus)']),
@@ -633,13 +685,14 @@ const HI = {
   nodes: new ethers.Interface(['event NodeBought(address indexed buyer,uint256 count,uint256 paid)']),
   dist: new ethers.Interface(['event Claimed(uint8 indexed book,address indexed user,uint256 paid,uint256 toPlatform)']),
   bonus: new ethers.Interface(['event Claimed(uint256 indexed month,address indexed member,uint256 paid,uint256 toPlatform)']),
+  erc: new ethers.Interface(['event Transfer(address indexed from,address indexed to,uint256 value)']),
   market: new ethers.Interface(['event Listed(uint256 indexed id,address indexed seller,uint256 amount,uint256 priceU,uint256 priceV)', 'event Bought(uint256 indexed id,address indexed buyer,address indexed seller,uint256 amount,bool paidVault,uint256 cost,uint256 buyerFee,uint256 sellerFee)', 'event Cancelled(uint256 indexed id,address indexed seller,uint256 returned)']),
 };
 const pad = (a) => ethers.zeroPadValue(a, 32);
 async function loadHistory(force) {
   if (!configured || !S.account) return;
   S.histLoading = true; render();
-  const me = S.account, key = 'ever_hist2_' + CHAIN_ID + '_' + A.ledger + '_' + me;
+  const me = S.account, key = 'ever_hist3_' + CHAIN_ID + '_' + A.ledger + '_' + me;
   let cache = { last: NET.startBlock - 1, rows: [] };
   try { const c = JSON.parse(localStorage.getItem(key) || 'null'); if (c && c.rows && !force) cache = c; } catch (e) {}
   try {
@@ -650,8 +703,11 @@ async function loadHistory(force) {
     for (let f = cache.last + 1; f <= head; f += STEP) jobs.push([f, Math.min(head, f + STEP - 1)]);
     for (let j = 0; j < jobs.length; j += 3) {
       await Promise.all(jobs.slice(j, j + 3).map(async ([f, to]) => {
-        const q = (address, topics, iface, kind) => rp.getLogs({ address, topics, fromBlock: f, toBlock: to }).then((ls) => ls.forEach((l) => { try { const p = iface.parseLog(l); rows.push({ b: l.blockNumber, i: l.index, tx: l.transactionHash, k: kind + ':' + p.name, a: p.args.map((x) => (typeof x === 'bigint' ? x.toString() : String(x))) }); } catch (e) {} }));
+        const q = (address, topics, iface, kind) => rp.getLogs({ address, topics, fromBlock: f, toBlock: to }).then((ls) => ls.forEach((l) => { try { const p = iface.parseLog(l); rows.push({ b: l.blockNumber, i: l.index, tx: l.transactionHash, tk: l.address, k: kind + ':' + p.name, a: p.args.map((x) => (typeof x === 'bigint' ? x.toString() : String(x))) }); } catch (e) {} }));
+        const toks = [A.usdt, A.vault, A.ever];
         const jobsQ = [
+          q(toks, [ev(HI.erc, 'Transfer'), mt], HI.erc, 'tr'),
+          q(toks, [ev(HI.erc, 'Transfer'), null, mt], HI.erc, 'tr'),
           q(A.ledger, [ev(HI.ledger, 'Registered'), mt], HI.ledger, 'ledger'),
           q(A.ledger, [ev(HI.ledger, 'Invested'), mt], HI.ledger, 'ledger'),
           q(A.entry, [ev(HI.entry, 'Bought'), null, mt], HI.entry, 'entryRef'),
@@ -674,7 +730,7 @@ async function loadHistory(force) {
     try { localStorage.setItem(key, JSON.stringify(cache)); } catch (e) {}
     // 时间
     const tsKey = 'ever_ts_' + CHAIN_ID; let tsMap = {}; try { tsMap = JSON.parse(localStorage.getItem(tsKey) || '{}'); } catch (e) {}
-    const need = [...new Set(cache.rows.slice(0, 80).map((r) => r.b))].filter((b) => !tsMap[b]);
+    const need = [...new Set(cache.rows.slice(0, 200).map((r) => r.b))].filter((b) => !tsMap[b]);
     await Promise.all(need.map(async (b) => { const bl = await safe(rp.getBlock(b), null); if (bl) tsMap[b] = bl.timestamp; }));
     try { localStorage.setItem(tsKey, JSON.stringify(tsMap)); } catch (e) {}
     S.hist = { rows: cache.rows, ts: tsMap };
@@ -682,6 +738,11 @@ async function loadHistory(force) {
   S.histLoading = false; render();
 }
 function histText(r) {
+  if (r.k.startsWith('tr:')) {
+    const out = lc(r.a[0]) === lc(S.account), sym = tokSym(r.tk), v = BigInt(r.a[2]);
+    if (v === 0n) return null;
+    return (out ? '− ' : '+ ') + num(v, sym === 'EVER' ? 2 : 6) + ' ' + sym + (out ? '  →  ' : '  ←  ') + cpName(cpOf(r));
+  }
   const [kind, name] = r.k.split(':'), a = r.a, n = (i, dp) => num(BigInt(a[i]), dp);
   if (kind === 'ledger' && name === 'Registered') return t('h_register');
   if (kind === 'ledger') return t('h_invest', { a: n(2) });
@@ -739,7 +800,7 @@ function mktBuyInfo(it) {
   if (a <= 0n) return '';
   if (a > it.left) return t('mk_too_many');
   const c = mkCost(it, a, vt);
-  return t('mk_you_pay', { x: num(c.total, vt ? 4 : 2), c: vt ? 'VAULT' : 'U' });
+  return t('mk_you_pay', { x: numS(c.total, vt ? 4 : 2), c: vt ? 'VAULT' : 'U' });
 }
 function mktCard(it) {
   const mine = S.account && it.seller.toLowerCase() === S.account.toLowerCase();
@@ -762,8 +823,8 @@ function mktSellInfo() {
   try { pu = ethers.parseUnits(String(S.msell.pu || '0') || '0', 18); } catch (e) {}
   try { pv = ethers.parseUnits(String(S.msell.pv || '0') || '0', 18); } catch (e) {}
   const parts = [];
-  if (a > 0n && pu > 0n) { const c = ((a * (pu / M1)) / E18); parts.push(t('mk_get', { x: num((c * (10000n - MFEE)) / 10000n, 2), c: 'U' })); }
-  if (a > 0n && pv > 0n) { const c = ((a * (pv / M1)) / E18); parts.push(t('mk_get', { x: num((c * (10000n - MFEE)) / 10000n, 4), c: 'VAULT' })); }
+  if (a > 0n && pu > 0n) { const c = ((a * (pu / M1)) / E18); parts.push(t('mk_get', { x: numS((c * (10000n - MFEE)) / 10000n, 2), c: 'U' })); }
+  if (a > 0n && pv > 0n) { const c = ((a * (pv / M1)) / E18); parts.push(t('mk_get', { x: numS((c * (10000n - MFEE)) / 10000n, 4), c: 'VAULT' })); }
   return parts.join(' · ');
 }
 function mktAutoV() {
@@ -771,15 +832,24 @@ function mktAutoV() {
   const sp = S.d.spot; if (!sp || sp === 0n) return;
   try { const pu = ethers.parseUnits(String(S.msell.pu || '0') || '0', 18); if (pu <= 0n) { S.msell.pv = ''; return; } S.msell.pv = ethers.formatUnits((pu * E18) / sp, 18).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, ''); } catch (e) {}
 }
+function evPriceM() {
+  const d = S.d; if (!d.rVault || !d.rEver || !d.spot) return null;
+  const v = (d.rVault * M1 * E18) / d.rEver, u = (v * d.spot) / E18;
+  return { u, v };
+}
+const fmtP = (w) => { let x = ethers.formatUnits(w, 18); if (x.includes('.')) x = x.replace(/0+$/, '').replace(/\.$/, ''); return x; };
 function pageMarket() {
   const tabs = `<div class="row g8"><span class="tab" data-act="go" data-p="buy">${t('buy_ever')}</span><span class="tab" data-act="go" data-p="node">${t('buy_node')}</span><span class="tab on" data-act="go" data-p="market">${t('market')}</span></div>`;
   if (!S.account) return tabs + connectCard();
   if (!S.ready) return tabs + `<div class="card center muted">${t('loading')}</div>`;
   S.msell = S.msell || { a: '', pu: '', pv: '', vEdited: false };
+  const cp = evPriceM();
+  if (cp && !S.msell.pu && !S.msell.pv && !S.msell.touched) { S.msell.pu = fmtP(cp.u); S.msell.pv = fmtP(cp.v); }
   const d = S.d, m = S.mkt || { items: [], loading: false };
   let h = tabs + `<div class="card gold-b"><div class="h3">${t('mk_sell_title')}</div>
     <div class="row sm"><span class="muted">${t('mk_my_ever')}</span><span>${num(d.everBal || 0n, 0)} EVER</span></div>
     <div class="inp"><input id="msa" inputmode="decimal" placeholder="${t('mk_amt_ph')}" value="${esc(S.msell.a)}"><span class="tab sm-t" data-act="mksmax">MAX</span></div>
+    ${cp ? `<div class="xs teal">${t('mk_cur_price', { u: fmtP(cp.u), v: fmtP(cp.v) })}</div>` : ''}
     <div class="xs muted">${t('mk_price_u')}</div>
     <div class="inp"><input id="mspu" inputmode="decimal" placeholder="0" value="${esc(S.msell.pu)}"><span class="muted">U</span></div>
     <div class="xs muted">${t('mk_price_v')}</div>
@@ -789,15 +859,18 @@ function pageMarket() {
     <button class="btn gold big" data-act="mklist">${t('mk_list')}</button></div>`;
   h += `<div class="row"><div class="h3">${t('mk_open')}</div><span class="tab sm-t" data-act="mkrefresh">${t('h_refresh')}</span></div>`;
   h += m.loading && !m.items.length ? `<div class="card center muted">${t('loading')}</div>` : m.items.length ? m.items.map(mktCard).join('') : `<div class="card center muted">${t('mk_none')}</div>`;
-  h += histBlock('hs_market', ['market']);
+  h += histBlock('hs_market', ['market']) + flowBlock('hs_flow_mkt', ['f_mkt']);
   return h;
 }
 async function doMkList() {
   const ms = S.msell || {};
-  let a, pu = 0n, pv = 0n;
-  try { a = ethers.parseUnits(String(ms.a || '0') || '0', 18); pu = ethers.parseUnits(String(ms.pu || '0') || '0', 18); pv = ethers.parseUnits(String(ms.pv || '0') || '0', 18); } catch (e) { return toast(t('bad_amount'), 'err'); }
+  let a = 0n, pu = 0n, pv = 0n;
+  try { a = ethers.parseUnits(nn(ms.a || '0') || '0', 18); } catch (e) { return toast(t('mk_err_amt'), 'err'); }
+  try { pu = ethers.parseUnits(nn(ms.pu || '0') || '0', 18); pv = ethers.parseUnits(nn(ms.pv || '0') || '0', 18); } catch (e) { return toast(t('mk_err_price'), 'err'); }
+  if (a <= 0n) return toast(t('mk_err_amt'), 'err');
+  if (pu <= 0n && pv <= 0n) return toast(t('mk_err_price'), 'err');
+  if ((pu > 0n && pu < M1) || (pv > 0n && pv < M1)) return toast(t('mk_err_low'), 'err');
   pu = pu / M1; pv = pv / M1; // 界面是每 100 万 EVER，合约是每 1 EVER
-  if (a <= 0n || (pu <= 0n && pv <= 0n)) return toast(t('bad_amount'), 'err');
   if (a > (S.d.everBal || 0n)) return toast(t('no_balance'), 'err');
   if (!(await ensureAllowance(R.ever, A.market, a))) return;
   if (await runTx(() => W.market.list(a, pu, pv), 'Market list ' + num(a, 0) + ' EVER')) { S.msell = { a: '', pu: '', pv: '' }; await refresh(); await loadMarket(); }
@@ -805,7 +878,8 @@ async function doMkList() {
 async function doMkBuy(id) {
   const it = (S.mkt.items || []).find((x) => x.id === id); if (!it) return;
   const a = mktAmt(id), vt = mktPayVault(it);
-  if (a <= 0n || a > it.left) return toast(t('bad_amount'), 'err');
+  if (a <= 0n) return toast(t('mk_err_amt'), 'err');
+  if (a > it.left) return toast(t('mk_too_many'), 'err');
   const c = mkCost(it, a, vt);
   if (c.total > (vt ? S.d.vaultBal : S.d.usdtBal)) return toast(t('no_balance'), 'err');
   if (!(await ensureAllowance(vt ? R.vault : R.usdt, A.market, c.total))) return;
@@ -987,6 +1061,7 @@ document.addEventListener('click', async (ev) => {
   if (a === 'sellopen') { S.sellOpen = !S.sellOpen; S.sellPct = 100; render(); return; }
   if (a === 'hist') { S.histOpen = !S.histOpen; render(); if (S.histOpen && !S.hist) loadHistory(); return; }
   if (a === 'histrefresh') { loadHistory(true); return; }
+  if (a === 'flowtok') { S.flowTok = v; render(); return; }
   if (a === 'histmore') { S.hOpen[el.dataset.v] = !S.hOpen[el.dataset.v]; render(); return; }
   if (a === 'sellto') { S.sellUsdt = v === '1'; render(); return; }
   if (a === 'sellpct') { S.sellPct = +v; render(); return; }
@@ -1005,7 +1080,7 @@ document.addEventListener('click', async (ev) => {
   if (a === 'mkcancel') return doMkCancel(+el.dataset.id);
   if (a === 'mkpay') { S.mbuy = S.mbuy || {}; S.mbuy['v' + el.dataset.id] = +v; render(); return; }
   if (a === 'mkall') { const it = (S.mkt.items || []).find((x) => x.id === +el.dataset.id); if (it) { S.mbuy = S.mbuy || {}; S.mbuy['a' + it.id] = ethers.formatUnits(it.left, 18).replace(/\.0$/, ''); render(); } return; }
-  if (a === 'mksmax') { S.msell = S.msell || {}; S.msell.a = ethers.formatUnits(S.d.everBal || 0n, 18).replace(/\.0$/, ''); render(); return; }
+  if (a === 'mksmax') { S.msell = S.msell || {}; S.msell = S.msell || {}; S.msell.a = ethers.formatUnits(S.d.everBal || 0n, 18).replace(/\.0$/, ''); render(); return; }
   if (a === 'lptab') { S.lpTab = v; render(); return; }
   if (a === 'lptoken') { S.lpUseUsdt = v === '1'; render(); return; }
   if (a === 'lppct') { S.lpPct = +v; S.lpRemU = lpTotU() > 0 ? String(Math.floor((lpTotU() * +v) / 100 * 100) / 100) : ''; render(); return; }
@@ -1017,13 +1092,13 @@ document.addEventListener('click', async (ev) => {
 });
 document.addEventListener('input', (ev) => {
   const id = ev.target.id;
-  if (id === 'amt') { S.buyAmt = ev.target.value; const al = $('#alloc'); if (al) al.innerHTML = allocHtml(parseFloat(S.buyAmt) || 0); const bl = $('#buylim'); if (bl) bl.textContent = buyLimText(); }
-  else if (id === 'lprem') { S.lpRemU = ev.target.value; const w = $('#remwarn'), e3 = $('#remest'); if (w) w.textContent = remWarn(); if (e3) e3.textContent = remEst(); document.querySelectorAll('[data-act=lppct]').forEach((x) => x.classList.remove('on')); }
-  else if (id === 'msa') { S.msell.a = ev.target.value; const e4 = $('#msinfo'); if (e4) e4.textContent = mktSellInfo(); }
-  else if (id === 'mspu') { S.msell.pu = ev.target.value; if (!S.msell.vEdited) { mktAutoV(); const pv = $('#mspv'); if (pv) pv.value = S.msell.pv; } const e4 = $('#msinfo'); if (e4) e4.textContent = mktSellInfo(); }
-  else if (id === 'mspv') { S.msell.pv = ev.target.value; S.msell.vEdited = true; const e4 = $('#msinfo'); if (e4) e4.textContent = mktSellInfo(); }
-  else if (/^mb\d+$/.test(id)) { S.mbuy = S.mbuy || {}; const n = id.slice(2); S.mbuy['a' + n] = ev.target.value; const it = (S.mkt.items || []).find((x) => x.id === +n); const e5 = $('#mbi' + n); if (e5 && it) e5.textContent = mktBuyInfo(it); }
-  else if (id === 'lpamt') { S.lpAmt = ev.target.value; const e2 = $('#lpest'); if (e2) e2.textContent = lpEstText(); }
+  if (id === 'amt') { S.buyAmt = nn(ev.target.value); const al = $('#alloc'); if (al) al.innerHTML = allocHtml(parseFloat(S.buyAmt) || 0); const bl = $('#buylim'); if (bl) bl.textContent = buyLimText(); }
+  else if (id === 'lprem') { S.lpRemU = nn(ev.target.value); const w = $('#remwarn'), e3 = $('#remest'); if (w) w.textContent = remWarn(); if (e3) e3.textContent = remEst(); document.querySelectorAll('[data-act=lppct]').forEach((x) => x.classList.remove('on')); }
+  else if (id === 'msa') { S.msell.a = nn(ev.target.value); const e4 = $('#msinfo'); if (e4) e4.textContent = mktSellInfo(); }
+  else if (id === 'mspu') { S.msell.touched = true; S.msell.pu = nn(ev.target.value); if (!S.msell.vEdited) { mktAutoV(); const pv = $('#mspv'); if (pv) pv.value = S.msell.pv; } const e4 = $('#msinfo'); if (e4) e4.textContent = mktSellInfo(); }
+  else if (id === 'mspv') { S.msell.touched = true; S.msell.pv = nn(ev.target.value); S.msell.vEdited = true; const e4 = $('#msinfo'); if (e4) e4.textContent = mktSellInfo(); }
+  else if (/^mb\d+$/.test(id)) { S.mbuy = S.mbuy || {}; const n = id.slice(2); S.mbuy['a' + n] = nn(ev.target.value); const it = (S.mkt.items || []).find((x) => x.id === +n); const e5 = $('#mbi' + n); if (e5 && it) e5.textContent = mktBuyInfo(it); }
+  else if (id === 'lpamt') { S.lpAmt = nn(ev.target.value); const e2 = $('#lpest'); if (e2) e2.textContent = lpEstText(); }
 });
 
 // ------------------------------------------------------------------ 启动
