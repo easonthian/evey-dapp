@@ -257,7 +257,7 @@ async function runTx(fn, label) {
     return true;
   } catch (e) {
     clearToast(id);
-    const m = errMsg(e); if (m !== 'rejected') toast(t('tx_fail', { e: m }), 'err', 9000);
+    const m = errMsg(e); if (m !== 'rejected') toast(/INSUFFICIENT_OUTPUT_AMOUNT|price stale|twap/i.test(m) ? t('err_price_moved') : t('tx_fail', { e: m }), 'err', 9000);
     return false;
   }
 }
@@ -557,7 +557,13 @@ function lpEstText() {
 function lpTotU() { return S.d && S.d.lpVal ? parseFloat(ethers.formatUnits(S.d.lpVal, 18)) : 0; }
 function remBps() { const v = parseFloat(S.lpRemU), tot = lpTotU(); if (v > 0 && tot > 0) return Math.min(10000, Math.max(1, Math.round((v / tot) * 10000))); return S.lpPct * 100; }
 function remWarn() { const v = parseFloat(S.lpRemU), tot = lpTotU(); return v > tot && tot > 0 ? t('rem_max', { x: tot.toLocaleString(LOCALES[S.lang] || 'en-US', { maximumFractionDigits: 2 }) }) : ''; }
-function remEst() { return t('lp_back', { x: num((S.d.lpVal * BigInt(remBps()) * 93n) / 1000000n) }); }
+function remEst() {
+  const d = S.d; if (!d.lpTotal || !d.rVault || !d.rEver || !d.spot || !d.units) return t('lp_back', { x: '0' });
+  const u = (d.units * BigInt(remBps())) / 10000n, v = (d.rVault * u) / d.lpTotal, e = (d.rEver * u) / d.lpTotal;
+  const rV2 = d.rVault - v, rE2 = d.rEver - e, ein = (e * 95n) / 100n; // EVER 卖出收 5% 税，再在剩下的池子里卖
+  const out = rE2 > 0n && rV2 > 0n ? pcOut(ein, rE2, rV2) : 0n;
+  return t('lp_back', { x: num((((v + out) * 96n / 100n) * d.spot) / E18) }); // VAULT 自带约 4% 税（从池子出来时扣）
+}
 function pageLp() {
   if (!S.account) return `<div class="h2">${t('lp_title')}</div>` + connectCard();
   const d = S.d; if (!S.ready) return `<div class="card center muted">${t('loading')}</div>`;
@@ -578,7 +584,7 @@ function pageLp() {
     h += `<div class="card"><label class="muted sm" for="lprem">${t('rem_amt')}</label>
       <div class="inp"><input id="lprem" inputmode="decimal" placeholder="0" value="${esc(S.lpRemU)}"><span class="muted">U</span><span class="tab sm-t" data-act="lpmax">MAX</span></div>
       <div class="xs muted">${t('rem_have', { x: num(d.lpVal) })}</div>
-      <div class="row g8">${[25, 50, 75, 100].map((p) => `<span class="tab sm-t ${!S.lpRemU && S.lpPct === p ? 'on' : ''}" data-act="lppct" data-v="${p}">${p}%</span>`).join('')}</div>
+      <div class="row g8">${[25, 50, 75, 100].map((p) => `<span class="tab sm-t ${S.lpPct === p ? 'on' : ''}" data-act="lppct" data-v="${p}">${p}%</span>`).join('')}</div>
       <div class="xs warn" id="remwarn">${remWarn()}</div>
       <div class="xs teal" id="remest">${remEst()}</div>
       <div class="xs muted">${t('min_note')}</div>
@@ -618,7 +624,7 @@ function pageRules() {
   const b = (h, p) => `<div class="card"><div class="h3">${t(h)}</div><div class="muted sm" style="line-height:1.7">${t(p)}</div></div>`;
   return `<div class="h2">${t('rules_title')}</div>${b('r1h', 'r1')}${b('r2h', 'r2')}${b('r3h', 'r3')}${b('r4h', 'r4')}<div class="xs muted" style="line-height:1.7">${t('r5')}</div><div class="xs muted center" style="text-align:center">EVER DApp ${VERSION}</div>`;
 }
-const VERSION = 'v15';
+const VERSION = 'v17';
 const HI = {
   ledger: new ethers.Interface(['event Registered(address indexed user,address indexed sponsor)', 'event Invested(address indexed user,uint32 round,uint256 amount,uint256 totalInvested)']),
   entry: new ethers.Interface(['event Bought(address indexed member,address indexed sponsor,uint256 amount,address order,uint256 burned,uint256 toMarketing,uint256 sponsorPaid,uint256 toBonus)']),
@@ -1002,8 +1008,8 @@ document.addEventListener('click', async (ev) => {
   if (a === 'mksmax') { S.msell = S.msell || {}; S.msell.a = ethers.formatUnits(S.d.everBal || 0n, 18).replace(/\.0$/, ''); render(); return; }
   if (a === 'lptab') { S.lpTab = v; render(); return; }
   if (a === 'lptoken') { S.lpUseUsdt = v === '1'; render(); return; }
-  if (a === 'lppct') { S.lpPct = +v; S.lpRemU = ''; render(); return; }
-  if (a === 'lpmax') { S.lpRemU = ''; S.lpPct = 100; render(); return; }
+  if (a === 'lppct') { S.lpPct = +v; S.lpRemU = lpTotU() > 0 ? String(Math.floor((lpTotU() * +v) / 100 * 100) / 100) : ''; render(); return; }
+  if (a === 'lpmax') { S.lpPct = 100; S.lpRemU = lpTotU() > 0 ? String(Math.floor(lpTotU() * 100) / 100) : ''; render(); return; }
   if (a === 'lpadd') return doLpAdd();
   if (a === 'lprem') return doLpRemove();
   if (a === 'bonusclaim') { S.bonusModal = null; render(); if (await runTx(() => W.bonus.claim(+el.dataset.m), 'Claim bonus')) await refresh(); return; }
