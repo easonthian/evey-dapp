@@ -38,8 +38,8 @@ const ABI = {
   nodes: ['function buy(uint256 count)'],
   market: [
     'function count() view returns (uint256)',
-    'function page(uint256 from,uint256 n) view returns (address[] sellers,uint256[] lefts,uint256[] pricesU,uint256[] pricesV)',
-    'function list(uint256 amount,uint256 priceU,uint256 priceV) returns (uint256)',
+    'function page(uint256 from,uint256 n) view returns (address[] sellers,uint256[] lefts)', 'function quote(uint256 amount,bool useVault) view returns (uint256)',
+    'function list(uint256 amount) returns (uint256)',
     'function buy(uint256 id,uint256 amount,bool useVault,uint256 maxTotal)',
     'function cancel(uint256 id)',
   ],
@@ -676,7 +676,7 @@ function pageRules() {
   const b = (h, p) => `<div class="card"><div class="h3">${t(h)}</div><div class="muted sm" style="line-height:1.7">${t(p)}</div></div>`;
   return `<div class="h2">${t('rules_title')}</div>${b('r1h', 'r1')}${b('r2h', 'r2')}${b('r3h', 'r3')}${b('r4h', 'r4')}<div class="xs muted" style="line-height:1.7">${t('r5')}</div><div class="xs muted center" style="text-align:center">EVER DApp ${VERSION}</div>`;
 }
-const VERSION = 'v18';
+const VERSION = 'v20';
 const HI = {
   ledger: new ethers.Interface(['event Registered(address indexed user,address indexed sponsor)', 'event Invested(address indexed user,uint32 round,uint256 amount,uint256 totalInvested)']),
   entry: new ethers.Interface(['event Bought(address indexed member,address indexed sponsor,uint256 amount,address order,uint256 burned,uint256 toMarketing,uint256 sponsorPaid,uint256 toBonus)']),
@@ -686,7 +686,7 @@ const HI = {
   dist: new ethers.Interface(['event Claimed(uint8 indexed book,address indexed user,uint256 paid,uint256 toPlatform)']),
   bonus: new ethers.Interface(['event Claimed(uint256 indexed month,address indexed member,uint256 paid,uint256 toPlatform)']),
   erc: new ethers.Interface(['event Transfer(address indexed from,address indexed to,uint256 value)']),
-  market: new ethers.Interface(['event Listed(uint256 indexed id,address indexed seller,uint256 amount,uint256 priceU,uint256 priceV)', 'event Bought(uint256 indexed id,address indexed buyer,address indexed seller,uint256 amount,bool paidVault,uint256 cost,uint256 buyerFee,uint256 sellerFee)', 'event Cancelled(uint256 indexed id,address indexed seller,uint256 returned)']),
+  market: new ethers.Interface(['event Listed(uint256 indexed id,address indexed seller,uint256 amount)', 'event Bought(uint256 indexed id,address indexed buyer,address indexed seller,uint256 amount,bool paidVault,uint256 cost,uint256 buyerFee,uint256 sellerFee)', 'event Cancelled(uint256 indexed id,address indexed seller,uint256 returned)']),
 };
 const pad = (a) => ethers.zeroPadValue(a, 32);
 async function loadHistory(force) {
@@ -752,7 +752,7 @@ function histText(r) {
   if (kind === 'nodes') return t('h_node', { a: a[1], b: n(2) });
   if (kind === 'dist') return t('h_claim' + a[0], { a: n(2, 4) });
   if (kind === 'bonus') return t('h_bonus', { a: n(2) });
-  if (kind === 'mkt' && name === 'Listed') return t('h_mk_list', { a: n(2, 0), b: n(3, 8) });
+  if (kind === 'mkt' && name === 'Listed') return t('h_mk_list', { a: n(2, 0) });
   if (kind === 'mkt') return t('h_mk_cancel', { a: n(2, 0) });
   if (kind === 'mktbuy') return t('h_mk_buy', { a: n(3, 0), b: n(5, a[4] === 'true' ? 4 : 2), c: a[4] === 'true' ? 'VAULT' : 'U' });
   if (kind === 'mktsell') return t('h_mk_sell', { a: n(3, 0), b: n(5, a[4] === 'true' ? 4 : 2), c: a[4] === 'true' ? 'VAULT' : 'U' });
@@ -786,15 +786,20 @@ async function loadMarket() {
     const cnt = Number(await R.market.count()), from = Math.max(0, cnt - 200), items = [];
     for (let f = from; f < cnt; f += 100) {
       const r = await R.market.page(f, Math.min(100, cnt - f));
-      r.sellers.forEach((sl, i) => items.push({ id: f + i, seller: sl, left: r.lefts[i], pU: r.pricesU[i], pV: r.pricesV[i] }));
+      r.sellers.forEach((sl, i) => items.push({ id: f + i, seller: sl, left: r.lefts[i] }));
     }
     S.mkt.items = items.filter((x) => x.left > 0n).reverse();
   } catch (e) { S.mkt.err = true; }
   S.mkt.loading = false; render();
 }
-function mkCost(it, amtWei, vault) { const p = vault ? it.pV : it.pU; const c = (amtWei * p + E18 - 1n) / E18; return { cost: c, total: c + (c * MFEE) / 10000n, get: c - (c * MFEE) / 10000n }; }
+function mkWorth(amtWei, vault) { // 按池子现价估算 amtWei 个 EVER 值多少（VAULT 或 U）
+  const d = S.d; if (!d.rVault || !d.rEver || !d.spot) return 0n;
+  const v = (amtWei * d.rVault) / d.rEver;
+  return vault ? v : (v * d.spot) / E18;
+}
+function mkCost(it, amtWei, vault) { const c = mkWorth(amtWei, vault); return { cost: c, total: c + (c * MFEE) / 10000n, get: c - (c * MFEE) / 10000n }; }
 function mktAmt(id) { try { return ethers.parseUnits(String((S.mbuy || {})['a' + id] || '0') || '0', 18); } catch (e) { return 0n; } }
-function mktPayVault(it) { const v = (S.mbuy || {})['v' + it.id]; if (v === undefined) return !(it.pU > 0n); return v === 1 && it.pV > 0n; }
+function mktPayVault(it) { return (S.mbuy || {})['v' + it.id] === 1; }
 function mktBuyInfo(it) {
   const a = mktAmt(it.id), vt = mktPayVault(it);
   if (a <= 0n) return '';
@@ -804,28 +809,30 @@ function mktBuyInfo(it) {
 }
 function mktCard(it) {
   const mine = S.account && it.seller.toLowerCase() === S.account.toLowerCase();
-  const prices = (it.pU > 0n ? `<span class="teal">${num(mktUnit(it.pU), 8)} U</span>` : '') + (it.pU > 0n && it.pV > 0n ? ' · ' : '') + (it.pV > 0n ? `<span class="teal">${num(mktUnit(it.pV), 8)} VAULT</span>` : '');
-  let h = `<div class="card gold-b"><div class="row"><b>${num(it.left, 0)} EVER</b><span class="xs muted">#${it.id} · ${mine ? t('mk_mine') : short(it.seller)}</span></div>
-    <div class="row sm"><span class="muted">${t('mk_per_m')}</span><span>${prices}</span></div>`;
+  const cp = evPriceM();
+  const vt = mktPayVault(it);
+  let h = `<div class="card gold-b"><div class="row"><b style="font-size:18px">${num(it.left, 0)} EVER</b><span class="xs muted">#${it.id} · ${mine ? t('mk_mine') : short(it.seller)}</span></div>
+    ${cp ? `<div class="xs muted">${t('mk_per_m_now')}: ≈ ${num(cp.u, 6)} U · ≈ ${num(cp.v, 6)} VAULT</div>` : ''}
+    <div class="row g8"><span class="tab sm-t ${!vt ? 'on' : ''}" data-act="mkpay" data-id="${it.id}" data-v="0">${t('mk_pay_u')}</span><span class="tab sm-t ${vt ? 'on' : ''}" data-act="mkpay" data-id="${it.id}" data-v="1">${t('mk_pay_v')}</span></div>
+    <div class="inp"><input id="mb${it.id}" inputmode="decimal" placeholder="${t('mk_amt_ph')}" value="${esc((S.mbuy || {})['a' + it.id] || '')}"><span class="tab sm-t" data-act="mkall" data-id="${it.id}">MAX</span></div>
+    <div class="h3 teal" id="mbi${it.id}">${esc(mktBuyInfo(it))}</div>
+    <div class="xs muted">${t('mk_float_buy')}</div>
+    <button class="btn gold big" data-act="mkbuy" data-id="${it.id}">${t('mk_buy')}</button>`;
   if (mine) h += `<button class="btn dark" data-act="mkcancel" data-id="${it.id}">${t('mk_cancel')}</button>`;
-  else {
-    const vt = mktPayVault(it);
-    h += `<div class="row g8">${it.pU > 0n ? `<span class="tab sm-t ${!vt ? 'on' : ''}" data-act="mkpay" data-id="${it.id}" data-v="0">${t('mk_pay_u')}</span>` : ''}${it.pV > 0n ? `<span class="tab sm-t ${vt ? 'on' : ''}" data-act="mkpay" data-id="${it.id}" data-v="1">${t('mk_pay_v')}</span>` : ''}</div>
-      <div class="inp"><input id="mb${it.id}" inputmode="decimal" placeholder="${t('mk_amt_ph')}" value="${esc((S.mbuy || {})['a' + it.id] || '')}"><span class="tab sm-t" data-act="mkall" data-id="${it.id}">MAX</span></div>
-      <div class="xs muted" id="mbi${it.id}">${esc(mktBuyInfo(it))}</div>
-      <button class="btn gold big" data-act="mkbuy" data-id="${it.id}">${t('mk_buy')}</button>`;
-  }
   return h + '</div>';
 }
 function mktSellInfo() {
-  let a = 0n, pu = 0n, pv = 0n;
-  try { a = ethers.parseUnits(String(S.msell.a || '0') || '0', 18); } catch (e) {}
-  try { pu = ethers.parseUnits(String(S.msell.pu || '0') || '0', 18); } catch (e) {}
-  try { pv = ethers.parseUnits(String(S.msell.pv || '0') || '0', 18); } catch (e) {}
-  const parts = [];
-  if (a > 0n && pu > 0n) { const c = ((a * (pu / M1)) / E18); parts.push(t('mk_get', { x: numS((c * (10000n - MFEE)) / 10000n, 2), c: 'U' })); }
-  if (a > 0n && pv > 0n) { const c = ((a * (pv / M1)) / E18); parts.push(t('mk_get', { x: numS((c * (10000n - MFEE)) / 10000n, 4), c: 'VAULT' })); }
-  return parts.join(' · ');
+  let a = 0n;
+  try { a = ethers.parseUnits(nn(S.msell.a || '0') || '0', 18); } catch (e) {}
+  if (a <= 0n) return '';
+  const u = mkWorth(a, false), v = mkWorth(a, true);
+  return t('mk_sell_get', { gu: numS((u * (10000n - MFEE)) / 10000n, 4), gv: numS((v * (10000n - MFEE)) / 10000n, 4) });
+}
+function mktSellRate() {
+  let a = 0n;
+  try { a = ethers.parseUnits(nn(S.msell.a || '0') || '0', 18); } catch (e) {}
+  if (a <= 0n) return '';
+  return t('mk_sell_worth', { u: numS(mkWorth(a, false), 4), v: numS(mkWorth(a, true), 4) });
 }
 function mktAutoV() {
   // VAULT 价 = U 价 ÷ VAULT 的 U 价格（自动算，也可以自己改）
@@ -844,46 +851,45 @@ function pageMarket() {
   if (!S.ready) return tabs + `<div class="card center muted">${t('loading')}</div>`;
   S.msell = S.msell || { a: '', pu: '', pv: '', vEdited: false };
   const cp = evPriceM();
-  if (cp && !S.msell.pu && !S.msell.pv && !S.msell.touched) { S.msell.pu = fmtP(cp.u); S.msell.pv = fmtP(cp.v); }
   const d = S.d, m = S.mkt || { items: [], loading: false };
-  let h = tabs + `<div class="card gold-b"><div class="h3">${t('mk_sell_title')}</div>
+  const mt = S.mkTab || 'buy';
+  let h = tabs + `<div class="row g8"><span class="tab big-t ${mt === 'buy' ? 'on' : ''}" data-act="mktab" data-v="buy" style="flex:1;text-align:center;padding:12px 0;font-size:16px">${t('mk_tab_buy')}</span><span class="tab big-t ${mt === 'sell' ? 'on' : ''}" data-act="mktab" data-v="sell" style="flex:1;text-align:center;padding:12px 0;font-size:16px">${t('mk_tab_sell')}</span></div>`;
+  if (mt === 'sell') {
+    h += `<div class="card gold-b"><div class="h3">${t('mk_sell_title')}</div>
     <div class="row sm"><span class="muted">${t('mk_my_ever')}</span><span>${num(d.everBal || 0n, 0)} EVER</span></div>
     <div class="inp"><input id="msa" inputmode="decimal" placeholder="${t('mk_amt_ph')}" value="${esc(S.msell.a)}"><span class="tab sm-t" data-act="mksmax">MAX</span></div>
-    ${cp ? `<div class="xs teal">${t('mk_cur_price', { u: fmtP(cp.u), v: fmtP(cp.v) })}</div>` : ''}
-    <div class="xs muted">${t('mk_price_u')}</div>
-    <div class="inp"><input id="mspu" inputmode="decimal" placeholder="0" value="${esc(S.msell.pu)}"><span class="muted">U</span></div>
-    <div class="xs muted">${t('mk_price_v')}</div>
-    <div class="inp"><input id="mspv" inputmode="decimal" placeholder="0" value="${esc(S.msell.pv)}"><span class="muted">VAULT</span></div>
-    <div class="xs muted" id="msinfo">${esc(mktSellInfo())}</div>
+    <div class="h3 teal" id="msinfo">${esc(mktSellInfo())}</div>
+    <div class="xs muted" id="msrate">${esc(mktSellRate())}</div>
+    ${cp ? `<div class="xs muted">${t('mk_cur_price', { u: num(cp.u, 6), v: num(cp.v, 6) })}</div>` : ''}
     <div class="xs muted">${t('mk_fee_note')}</div>
+    <div class="xs gold">${t('mk_float_sell')}</div>
     <button class="btn gold big" data-act="mklist">${t('mk_list')}</button></div>`;
-  h += `<div class="row"><div class="h3">${t('mk_open')}</div><span class="tab sm-t" data-act="mkrefresh">${t('h_refresh')}</span></div>`;
-  h += m.loading && !m.items.length ? `<div class="card center muted">${t('loading')}</div>` : m.items.length ? m.items.map(mktCard).join('') : `<div class="card center muted">${t('mk_none')}</div>`;
+  } else {
+    h += `<div class="row"><div class="h3">${t('mk_open')}</div><span class="tab sm-t" data-act="mkrefresh">${t('h_refresh')}</span></div>`;
+    h += m.loading && !m.items.length ? `<div class="card center muted">${t('loading')}</div>` : m.items.length ? m.items.map(mktCard).join('') : `<div class="card center muted">${t('mk_none')}</div>`;
+  }
   h += histBlock('hs_market', ['market']) + flowBlock('hs_flow_mkt', ['f_mkt']);
   return h;
 }
 async function doMkList() {
   const ms = S.msell || {};
-  let a = 0n, pu = 0n, pv = 0n;
+  let a = 0n;
   try { a = ethers.parseUnits(nn(ms.a || '0') || '0', 18); } catch (e) { return toast(t('mk_err_amt'), 'err'); }
-  try { pu = ethers.parseUnits(nn(ms.pu || '0') || '0', 18); pv = ethers.parseUnits(nn(ms.pv || '0') || '0', 18); } catch (e) { return toast(t('mk_err_price'), 'err'); }
   if (a <= 0n) return toast(t('mk_err_amt'), 'err');
-  if (pu <= 0n && pv <= 0n) return toast(t('mk_err_price'), 'err');
-  if ((pu > 0n && pu < M1) || (pv > 0n && pv < M1)) return toast(t('mk_err_low'), 'err');
-  pu = pu / M1; pv = pv / M1; // 界面是每 100 万 EVER，合约是每 1 EVER
   if (a > (S.d.everBal || 0n)) return toast(t('no_balance'), 'err');
   if (!(await ensureAllowance(R.ever, A.market, a))) return;
-  if (await runTx(() => W.market.list(a, pu, pv), 'Market list ' + num(a, 0) + ' EVER')) { S.msell = { a: '', pu: '', pv: '' }; await refresh(); await loadMarket(); }
+  if (await runTx(() => W.market.list(a), 'Market list ' + num(a, 0) + ' EVER')) { S.msell = { a: '' }; S.mkTab = 'buy'; await refresh(); await loadMarket(); }
 }
 async function doMkBuy(id) {
   const it = (S.mkt.items || []).find((x) => x.id === id); if (!it) return;
   const a = mktAmt(id), vt = mktPayVault(it);
   if (a <= 0n) return toast(t('mk_err_amt'), 'err');
   if (a > it.left) return toast(t('mk_too_many'), 'err');
-  const c = mkCost(it, a, vt);
-  if (c.total > (vt ? S.d.vaultBal : S.d.usdtBal)) return toast(t('no_balance'), 'err');
-  if (!(await ensureAllowance(vt ? R.vault : R.usdt, A.market, c.total))) return;
-  if (await runTx(() => W.market.buy(id, a, vt, c.total), 'Market buy ' + num(a, 0) + ' EVER')) { S.mbuy = {}; await refresh(); await loadMarket(); }
+  let q; try { q = await R.market.quote(a, vt); } catch (e) { return toast(t('err_price_moved'), 'err'); }
+  const tot = q + (q * MFEE) / 10000n, maxT = (tot * 103n) / 100n; // 价格浮动，最多允许比现在多 3%
+  if (tot > (vt ? S.d.vaultBal : S.d.usdtBal)) return toast(t('no_balance'), 'err');
+  if (!(await ensureAllowance(vt ? R.vault : R.usdt, A.market, maxT))) return;
+  if (await runTx(() => W.market.buy(id, a, vt, maxT), 'Market buy ' + num(a, 0) + ' EVER')) { S.mbuy = {}; await refresh(); await loadMarket(); }
 }
 async function doMkCancel(id) {
   if (await runTx(() => W.market.cancel(id), 'Market cancel #' + id)) { await refresh(); await loadMarket(); }
@@ -1074,6 +1080,7 @@ document.addEventListener('click', async (ev) => {
   if (a === 'claimnode') { if (await runTx(() => W.dist.claimNode(), 'Claim NODE')) await refresh(); return; }
   if (a === 'claimlp') { if (await runTx(() => W.dist.claimLP(), 'Claim LP')) await refresh(); return; }
   if (a === 'claimall') return doClaimAll();
+  if (a === 'mktab') { S.mkTab = el.dataset.v; render(); if (S.mkTab === 'buy') loadMarket(); return; }
   if (a === 'mkrefresh') return loadMarket();
   if (a === 'mklist') return doMkList();
   if (a === 'mkbuy') return doMkBuy(+el.dataset.id);
@@ -1094,9 +1101,7 @@ document.addEventListener('input', (ev) => {
   const id = ev.target.id;
   if (id === 'amt') { S.buyAmt = nn(ev.target.value); const al = $('#alloc'); if (al) al.innerHTML = allocHtml(parseFloat(S.buyAmt) || 0); const bl = $('#buylim'); if (bl) bl.textContent = buyLimText(); }
   else if (id === 'lprem') { S.lpRemU = nn(ev.target.value); const w = $('#remwarn'), e3 = $('#remest'); if (w) w.textContent = remWarn(); if (e3) e3.textContent = remEst(); document.querySelectorAll('[data-act=lppct]').forEach((x) => x.classList.remove('on')); }
-  else if (id === 'msa') { S.msell.a = nn(ev.target.value); const e4 = $('#msinfo'); if (e4) e4.textContent = mktSellInfo(); }
-  else if (id === 'mspu') { S.msell.touched = true; S.msell.pu = nn(ev.target.value); if (!S.msell.vEdited) { mktAutoV(); const pv = $('#mspv'); if (pv) pv.value = S.msell.pv; } const e4 = $('#msinfo'); if (e4) e4.textContent = mktSellInfo(); }
-  else if (id === 'mspv') { S.msell.touched = true; S.msell.pv = nn(ev.target.value); S.msell.vEdited = true; const e4 = $('#msinfo'); if (e4) e4.textContent = mktSellInfo(); }
+  else if (id === 'msa') { S.msell.a = nn(ev.target.value); const e4 = $('#msinfo'); if (e4) e4.textContent = mktSellInfo(); const e5 = $('#msrate'); if (e5) e5.textContent = mktSellRate(); }
   else if (/^mb\d+$/.test(id)) { S.mbuy = S.mbuy || {}; const n = id.slice(2); S.mbuy['a' + n] = nn(ev.target.value); const it = (S.mkt.items || []).find((x) => x.id === +n); const e5 = $('#mbi' + n); if (e5 && it) e5.textContent = mktBuyInfo(it); }
   else if (id === 'lpamt') { S.lpAmt = nn(ev.target.value); const e2 = $('#lpest'); if (e2) e2.textContent = lpEstText(); }
 });
