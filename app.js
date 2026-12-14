@@ -98,18 +98,25 @@ const LOCALES = { zh: 'zh-CN', en: 'en-US', ms: 'ms-MY', hi: 'hi-IN', vi: 'vi-VN
 
 // ------------------------------------------------------------------ 工具
 function num(wei, dp) {
-  const v = Number(ethers.formatUnits(wei || 0n, 18));
-  return v.toLocaleString(LOCALES[S.lang] || 'en-US', { maximumFractionDigits: dp == null ? 2 : dp });
+  // 只截断，不四舍五入。一般最多 3 位小数；很小的数（<0.01）才多显示几位，免得显示成 0
+  wei = BigInt(wei || 0n);
+  let d = dp == null ? 3 : dp;
+  if (d > 3) d = wei > 0n && wei < 10n ** 16n ? d : 3;
+  const sc = 10n ** BigInt(18 - d), f = (wei / sc) * sc;
+  const v = Number(ethers.formatUnits(f, 18));
+  return v.toLocaleString(LOCALES[S.lang] || 'en-US', { maximumFractionDigits: d });
 }
+const flN = (x, d = 3) => { const k = 10 ** d; return Math.floor(x * k + 1e-9) / k; };
 // 数字输入容错：1,000 / 1,000.5 / 0,5 / 全角数字 都能认
 function nn(v) {
   let x = String(v == null ? '' : v).trim().replace(/\s/g, '').replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).replace(/。/g, '.').replace(/，/g, ',');
   if (/^\d{1,3}(,\d{3})+(\.\d*)?$/.test(x)) x = x.replace(/,/g, '');
   else x = x.replace(/,/g, '.');
   const i = x.indexOf('.'); if (i >= 0) x = x.slice(0, i + 1) + x.slice(i + 1).replace(/\./g, '');
+  const j = x.indexOf('.'); if (j >= 0) x = x.slice(0, j + 4); // 小数最多 3 位，多的直接丢掉（不进位）
   return x;
 }
-function numS(v, dp) { return v > 0n && v < 10n ** 16n ? num(v, 8) : num(v, dp); }
+function numS(v, dp) { return v > 0n && v < 10n ** 16n ? num(v, 8) : num(v, dp == null ? 3 : dp); }
 const short = (a) => (a ? a.slice(0, 6) + '…' + a.slice(-4) : '');
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -255,8 +262,9 @@ async function runTx(fn, label) {
     try { r = await fn(); }
     catch (e) {
       if (errMsg(e) === 'rejected') throw e;
-      await sleep(3500);           // 钱包节点有时慢一拍（刚授权完），再试一次
-      r = await fn();
+      await sleep(3500);           // 钱包节点有时慢一拍（刚授权完），再试
+      try { r = await fn(); }
+      catch (e2) { if (errMsg(e2) === 'rejected') throw e2; await sleep(4000); r = await fn(); }
     }
     clearToast(id); id = toast(t('tx_pending'), 'info', 0);
     await r.wait();
@@ -290,6 +298,8 @@ async function ensureAllowance(token, spender, need) {
 }
 
 // ------------------------------------------------------------------ 数据
+// 向下取 3 位小数（不进位，不显示一长串），MAX 用
+const fl3 = (w) => { const x = ethers.formatUnits(w, 18); const [i, f = ''] = x.split('.'); const r = (i + '.' + f.slice(0, 3).padEnd(3, '0')).replace(/0+$/, '').replace(/\.$/, ''); return r === '' ? '0' : r; };
 const todayNum = () => Math.floor(Date.now() / 1000 / 86400);
 async function loadPublic() {
   if (!configured) return;
@@ -582,8 +592,8 @@ function pageBuy() {
 }
 function buyLimText() { const a = parseFloat(S.buyAmt) || 0, m = maxBuyU(); return a > m ? t('limit_buy', { x: fmtU(m).toLocaleString(LOCALES[S.lang] || 'en-US') }) : ''; }
 function allocHtml(amt) {
-  const f = (p) => ((amt * p) / 100).toLocaleString(LOCALES[S.lang] || 'en-US', { maximumFractionDigits: 2 });
-  return `<div class="h3">${t('alloc', { x: amt.toLocaleString(LOCALES[S.lang] || 'en-US', { maximumFractionDigits: 2 }) })}</div>
+  const f = (p) => flN((amt * p) / 100).toLocaleString(LOCALES[S.lang] || 'en-US', { maximumFractionDigits: 3 });
+  return `<div class="h3">${t('alloc', { x: flN(amt).toLocaleString(LOCALES[S.lang] || 'en-US', { maximumFractionDigits: 3 }) })}</div>
     ${[['a1', 20], ['a2', 20], ['a3', 30], ['a4', 10], ['a5', 20]].map(([k, p]) => `<div class="row"><span>${t(k)}</span><span>${f(p)} U</span></div>`).join('')}`;
 }
 function pageNode() {
@@ -604,11 +614,11 @@ function lpEstText() {
   const d = S.d, a = parseFloat(S.lpAmt) || 0; if (!a || !d.spot) return '';
   const u = lpAmtU(), m = maxLpU();
   if (u > m) return t('limit_lp', { x: fmtU(m).toLocaleString(LOCALES[S.lang] || 'en-US') });
-  return t('lp_worth', { x: u.toLocaleString(LOCALES[S.lang] || 'en-US', { maximumFractionDigits: 2 }) }) + ' · ' + t('lp_get', { x: (u * (S.lpUseUsdt ? 0.96 : 1)).toLocaleString(LOCALES[S.lang] || 'en-US', { maximumFractionDigits: 2 }) });
+  return t('lp_worth', { x: flN(u).toLocaleString(LOCALES[S.lang] || 'en-US', { maximumFractionDigits: 3 }) }) + ' · ' + t('lp_get', { x: flN(u * (S.lpUseUsdt ? 0.96 : 1)).toLocaleString(LOCALES[S.lang] || 'en-US', { maximumFractionDigits: 2 }) });
 }
 function lpTotU() { return S.d && S.d.lpVal ? parseFloat(ethers.formatUnits(S.d.lpVal, 18)) : 0; }
 function remBps() { const v = parseFloat(S.lpRemU), tot = lpTotU(); if (v > 0 && tot > 0) return Math.min(10000, Math.max(1, Math.round((v / tot) * 10000))); return S.lpPct * 100; }
-function remWarn() { const v = parseFloat(S.lpRemU), tot = lpTotU(); return v > tot && tot > 0 ? t('rem_max', { x: tot.toLocaleString(LOCALES[S.lang] || 'en-US', { maximumFractionDigits: 2 }) }) : ''; }
+function remWarn() { const v = parseFloat(S.lpRemU), tot = lpTotU(); return v > tot && tot > 0 ? t('rem_max', { x: flN(tot).toLocaleString(LOCALES[S.lang] || 'en-US', { maximumFractionDigits: 3 }) }) : ''; }
 function remEst() {
   const d = S.d; if (!d.lpTotal || !d.rVault || !d.rEver || !d.spot || !d.units) return t('lp_back', { x: '0' });
   const u = (d.units * BigInt(remBps())) / 10000n, v = (d.rVault * u) / d.lpTotal, e = (d.rEver * u) / d.lpTotal;
@@ -676,7 +686,7 @@ function pageRules() {
   const b = (h, p) => `<div class="card"><div class="h3">${t(h)}</div><div class="muted sm" style="line-height:1.7">${t(p)}</div></div>`;
   return `<div class="h2">${t('rules_title')}</div>${b('r1h', 'r1')}${b('r2h', 'r2')}${b('r3h', 'r3')}${b('r4h', 'r4')}<div class="xs muted" style="line-height:1.7">${t('r5')}</div><div class="xs muted center" style="text-align:center">EVER DApp ${VERSION}</div>`;
 }
-const VERSION = 'v20';
+const VERSION = 'v24';
 const HI = {
   ledger: new ethers.Interface(['event Registered(address indexed user,address indexed sponsor)', 'event Invested(address indexed user,uint32 round,uint256 amount,uint256 totalInvested)']),
   entry: new ethers.Interface(['event Bought(address indexed member,address indexed sponsor,uint256 amount,address order,uint256 burned,uint256 toMarketing,uint256 sponsorPaid,uint256 toBonus)']),
@@ -828,6 +838,13 @@ function mktSellInfo() {
   const u = mkWorth(a, false), v = mkWorth(a, true);
   return t('mk_sell_get', { gu: numS((u * (10000n - MFEE)) / 10000n, 4), gv: numS((v * (10000n - MFEE)) / 10000n, 4) });
 }
+function mktSellBoxes() {
+  let a = 0n;
+  try { a = ethers.parseUnits(nn(S.msell.a || '0') || '0', 18); } catch (e) {}
+  const g = (v) => (a > 0n ? numS((v * (10000n - MFEE)) / 10000n, 4) : '0');
+  const box = (val, c) => `<div class="card" style="flex:1;text-align:center;margin:0;padding:12px 6px"><div class="xs muted">${c}</div><div style="font-size:20px;font-weight:700" class="teal">≈ ${val}</div></div>`;
+  return box(g(mkWorth(a, false)), 'USDT') + box(g(mkWorth(a, true)), 'VAULT');
+}
 function mktSellRate() {
   let a = 0n;
   try { a = ethers.parseUnits(nn(S.msell.a || '0') || '0', 18); } catch (e) {}
@@ -858,9 +875,9 @@ function pageMarket() {
     h += `<div class="card gold-b"><div class="h3">${t('mk_sell_title')}</div>
     <div class="row sm"><span class="muted">${t('mk_my_ever')}</span><span>${num(d.everBal || 0n, 0)} EVER</span></div>
     <div class="inp"><input id="msa" inputmode="decimal" placeholder="${t('mk_amt_ph')}" value="${esc(S.msell.a)}"><span class="tab sm-t" data-act="mksmax">MAX</span></div>
-    <div class="h3 teal" id="msinfo">${esc(mktSellInfo())}</div>
-    <div class="xs muted" id="msrate">${esc(mktSellRate())}</div>
-    ${cp ? `<div class="xs muted">${t('mk_cur_price', { u: num(cp.u, 6), v: num(cp.v, 6) })}</div>` : ''}
+    <div class="xs muted">${t('mk_get_title')}</div>
+    <div class="row g8" id="msbox">${mktSellBoxes()}</div>
+    ${cp ? `<div class="sm muted">${t('mk_cur_price', { u: num(cp.u, 6), v: num(cp.v, 6) })}</div>` : ''}
     <div class="xs muted">${t('mk_fee_note')}</div>
     <div class="xs gold">${t('mk_float_sell')}</div>
     <button class="btn gold big" data-act="mklist">${t('mk_list')}</button></div>`;
@@ -885,10 +902,13 @@ async function doMkBuy(id) {
   const a = mktAmt(id), vt = mktPayVault(it);
   if (a <= 0n) return toast(t('mk_err_amt'), 'err');
   if (a > it.left) return toast(t('mk_too_many'), 'err');
-  let q; try { q = await R.market.quote(a, vt); } catch (e) { return toast(t('err_price_moved'), 'err'); }
-  const tot = q + (q * MFEE) / 10000n, maxT = (tot * 103n) / 100n; // 价格浮动，最多允许比现在多 3%
+  await ensureFresh();
+  let q; for (let k = 0; k < 3; k++) { try { q = await R.market.quote(a, vt); break; } catch (e) { await sleep(2500); } }
+  if (q === undefined) return toast(t('err_price_moved'), 'err');
+  const tot = q + (q * MFEE) / 10000n, maxT = (tot * 110n) / 100n; // 价格浮动，最多允许比现在多 10%
   if (tot > (vt ? S.d.vaultBal : S.d.usdtBal)) return toast(t('no_balance'), 'err');
   if (!(await ensureAllowance(vt ? R.vault : R.usdt, A.market, maxT))) return;
+  await sleep(2000); // 刚授权完，等钱包节点同步
   if (await runTx(() => W.market.buy(id, a, vt, maxT), 'Market buy ' + num(a, 0) + ' EVER')) { S.mbuy = {}; await refresh(); await loadMarket(); }
 }
 async function doMkCancel(id) {
@@ -1086,12 +1106,12 @@ document.addEventListener('click', async (ev) => {
   if (a === 'mkbuy') return doMkBuy(+el.dataset.id);
   if (a === 'mkcancel') return doMkCancel(+el.dataset.id);
   if (a === 'mkpay') { S.mbuy = S.mbuy || {}; S.mbuy['v' + el.dataset.id] = +v; render(); return; }
-  if (a === 'mkall') { const it = (S.mkt.items || []).find((x) => x.id === +el.dataset.id); if (it) { S.mbuy = S.mbuy || {}; S.mbuy['a' + it.id] = ethers.formatUnits(it.left, 18).replace(/\.0$/, ''); render(); } return; }
-  if (a === 'mksmax') { S.msell = S.msell || {}; S.msell = S.msell || {}; S.msell.a = ethers.formatUnits(S.d.everBal || 0n, 18).replace(/\.0$/, ''); render(); return; }
+  if (a === 'mkall') { const it = (S.mkt.items || []).find((x) => x.id === +el.dataset.id); if (it) { S.mbuy = S.mbuy || {}; S.mbuy['a' + it.id] = fl3(it.left); render(); } return; }
+  if (a === 'mksmax') { S.msell = S.msell || {}; S.msell = S.msell || {}; S.msell.a = fl3(S.d.everBal || 0n); render(); return; }
   if (a === 'lptab') { S.lpTab = v; render(); return; }
   if (a === 'lptoken') { S.lpUseUsdt = v === '1'; render(); return; }
-  if (a === 'lppct') { S.lpPct = +v; S.lpRemU = lpTotU() > 0 ? String(Math.floor((lpTotU() * +v) / 100 * 100) / 100) : ''; render(); return; }
-  if (a === 'lpmax') { S.lpPct = 100; S.lpRemU = lpTotU() > 0 ? String(Math.floor(lpTotU() * 100) / 100) : ''; render(); return; }
+  if (a === 'lppct') { S.lpPct = +v; S.lpRemU = lpTotU() > 0 ? String(Math.floor((lpTotU() * +v) / 100 * 1000) / 1000) : ''; render(); return; }
+  if (a === 'lpmax') { S.lpPct = 100; S.lpRemU = lpTotU() > 0 ? String(Math.floor(lpTotU() * 1000) / 1000) : ''; render(); return; }
   if (a === 'lpadd') return doLpAdd();
   if (a === 'lprem') return doLpRemove();
   if (a === 'bonusclaim') { S.bonusModal = null; render(); if (await runTx(() => W.bonus.claim(+el.dataset.m), 'Claim bonus')) await refresh(); return; }
@@ -1099,9 +1119,10 @@ document.addEventListener('click', async (ev) => {
 });
 document.addEventListener('input', (ev) => {
   const id = ev.target.id;
+  if (ev.target.tagName === 'INPUT' && ev.target.inputMode === 'decimal') { const raw = ev.target.value, cut = nn(raw); if (/\d/.test(raw) && cut !== raw && raw.replace(/,/g, '') !== cut && /\.\d{4,}/.test(raw.replace(',', '.'))) ev.target.value = cut; }
   if (id === 'amt') { S.buyAmt = nn(ev.target.value); const al = $('#alloc'); if (al) al.innerHTML = allocHtml(parseFloat(S.buyAmt) || 0); const bl = $('#buylim'); if (bl) bl.textContent = buyLimText(); }
   else if (id === 'lprem') { S.lpRemU = nn(ev.target.value); const w = $('#remwarn'), e3 = $('#remest'); if (w) w.textContent = remWarn(); if (e3) e3.textContent = remEst(); document.querySelectorAll('[data-act=lppct]').forEach((x) => x.classList.remove('on')); }
-  else if (id === 'msa') { S.msell.a = nn(ev.target.value); const e4 = $('#msinfo'); if (e4) e4.textContent = mktSellInfo(); const e5 = $('#msrate'); if (e5) e5.textContent = mktSellRate(); }
+  else if (id === 'msa') { S.msell.a = nn(ev.target.value); const e4 = $('#msbox'); if (e4) e4.innerHTML = mktSellBoxes(); }
   else if (/^mb\d+$/.test(id)) { S.mbuy = S.mbuy || {}; const n = id.slice(2); S.mbuy['a' + n] = nn(ev.target.value); const it = (S.mkt.items || []).find((x) => x.id === +n); const e5 = $('#mbi' + n); if (e5 && it) e5.textContent = mktBuyInfo(it); }
   else if (id === 'lpamt') { S.lpAmt = nn(ev.target.value); const e2 = $('#lpest'); if (e2) e2.textContent = lpEstText(); }
 });
