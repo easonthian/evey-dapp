@@ -340,7 +340,7 @@ async function loadUser() {
       safe(o.closed(), false), safe(o.settled(), false), safe(o.round(), 0n),
     ]);
     const due = Math.min(365, today - Number(start) + 1);
-    return { addr, n: i + 1, days: Number(days), start: Number(start), size: perDay * 365n * 5n, tracked, closed, settled, round: Number(round), boughtToday: Number(days) >= due };
+    return { addr, n: i + 1, days: Number(days), start: Number(start), size: perDay * 365n * 5n + 1825n, tracked, closed, settled, round: Number(round), boughtToday: Number(days) >= due };
   }));
   // 活跃奖金：最近 6 个已结算的月份
   d.bonusMonths = [];
@@ -686,7 +686,7 @@ function pageRules() {
   const b = (h, p) => `<div class="card"><div class="h3">${t(h)}</div><div class="muted sm" style="line-height:1.7">${t(p)}</div></div>`;
   return `<div class="h2">${t('rules_title')}</div>${b('r1h', 'r1')}${b('r2h', 'r2')}${b('r3h', 'r3')}${b('r4h', 'r4')}<div class="xs muted" style="line-height:1.7">${t('r5')}</div><div class="xs muted center" style="text-align:center">EVER DApp ${VERSION}</div>`;
 }
-const VERSION = 'v24';
+const VERSION = 'v25';
 const HI = {
   ledger: new ethers.Interface(['event Registered(address indexed user,address indexed sponsor)', 'event Invested(address indexed user,uint32 round,uint256 amount,uint256 totalInvested)']),
   entry: new ethers.Interface(['event Bought(address indexed member,address indexed sponsor,uint256 amount,address order,uint256 burned,uint256 toMarketing,uint256 sponsorPaid,uint256 toBonus)']),
