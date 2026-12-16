@@ -71,7 +71,7 @@ zh: {
   today_pending:'今日：待买', today_done:'今日：已买', order_done:'已完成',
   btn_buy_today:'今日买入', btn_sell:'卖出', sell_order:'卖出订单 #{n}', to_usdt:'换成 USDT', to_vault:'换成 VAULT',
   sell_amount:'卖出数量', est_out:'预计到手', about:'约', confirm_sell:'确认卖出', no_orders:'还没有订单，去买入吧。',
-  sell_note:'EVER 卖出税 5%；VAULT 自带买卖税，以官方为准。接近额度上限时，系统会自动减少卖出数量。',
+  sell_note:'EVER 卖出税 5%；VAULT 自带买卖税，以官方为准。卖出多少就按实际到手计入额度，超过 2 倍的部分归平台，剩下的 EVER 销毁。',
   my_div:'我的分红', lp_div:'LP 分红', hold_div:'持币分红', node_div:'NODE 分红', bonus_last:'上月活跃奖金',
   claim_all:'全部提取', nothing:'暂无可提取', need200:'价值需满 200 U 才能提取',
   invite_link:'我的邀请链接', copy:'复制', copied:'已复制',
@@ -168,7 +168,7 @@ en: {
   today_pending:'Today: pending', today_done:'Today: bought', order_done:'Finished',
   btn_buy_today:'Buy today', btn_sell:'Sell', sell_order:'Sell order #{n}', to_usdt:'To USDT', to_vault:'To VAULT',
   sell_amount:'Amount to sell', est_out:'You receive', about:'about', confirm_sell:'Confirm sell', no_orders:'No orders yet. Go buy.',
-  sell_note:'EVER sell tax 5%; VAULT has its own tax (see official). Near the quota limit the sell amount is reduced automatically.',
+  sell_note:'EVER sell tax 5%; VAULT has its own tax (see official). What you receive counts toward your quota; anything over 2x goes to the platform and the rest of the EVER is burned.',
   my_div:'My dividends', lp_div:'LP dividend', hold_div:'Holding dividend', node_div:'NODE dividend', bonus_last:'Last month bonus',
   claim_all:'Withdraw all', nothing:'Nothing to withdraw', need200:'Value must reach 200 U to withdraw',
   invite_link:'My invite link', copy:'Copy', copied:'Copied',
@@ -256,7 +256,7 @@ ms: {
   today_pending:'Hari ini: belum', today_done:'Hari ini: sudah', order_done:'Selesai',
   btn_buy_today:'Beli hari ini', btn_sell:'Jual', sell_order:'Jual pesanan #{n}', to_usdt:'Ke USDT', to_vault:'Ke VAULT',
   sell_amount:'Jumlah jual', est_out:'Anda terima', about:'kira-kira', confirm_sell:'Sahkan jual', no_orders:'Belum ada pesanan.',
-  sell_note:'Cukai jual EVER 5%; VAULT ada cukai sendiri (rujuk rasmi). Hampir had kuota, jumlah jual dikurangkan automatik.',
+  sell_note:'Cukai jual EVER 5%; VAULT ada cukai sendiri (rujuk rasmi). ',
   my_div:'Dividen saya', lp_div:'Dividen LP', hold_div:'Dividen pegangan', node_div:'Dividen NODE', bonus_last:'Bonus bulan lalu',
   claim_all:'Keluarkan semua', nothing:'Tiada untuk dikeluarkan', need200:'Nilai mesti cecah 200 U',
   invite_link:'Pautan jemputan saya', copy:'Salin', copied:'Disalin',
@@ -322,7 +322,7 @@ hi: {
   today_pending:'आज: बाकी', today_done:'आज: खरीदा', order_done:'पूरा',
   btn_buy_today:'आज खरीदें', btn_sell:'बेचें', sell_order:'ऑर्डर #{n} बेचें', to_usdt:'USDT में', to_vault:'VAULT में',
   sell_amount:'बेचने की मात्रा', est_out:'आपको मिलेगा', about:'लगभग', confirm_sell:'बिक्री पक्की करें', no_orders:'अभी कोई ऑर्डर नहीं।',
-  sell_note:'EVER बिक्री कर 5%; VAULT का अपना कर है (आधिकारिक देखें)। कोटा सीमा के पास बेचने की मात्रा अपने आप घटती है।',
+  sell_note:'EVER बिक्री कर 5%; VAULT का अपना कर है (आधिकारिक देखें)। ',
   my_div:'मेरा लाभांश', lp_div:'LP लाभांश', hold_div:'होल्डिंग लाभांश', node_div:'NODE लाभांश', bonus_last:'पिछले महीने का बोनस',
   claim_all:'सब निकालें', nothing:'निकालने को कुछ नहीं', need200:'निकासी के लिए मूल्य 200 U होना चाहिए',
   invite_link:'मेरा आमंत्रण लिंक', copy:'कॉपी', copied:'कॉपी हुआ',
@@ -388,7 +388,7 @@ vi: {
   today_pending:'Hôm nay: chưa mua', today_done:'Hôm nay: đã mua', order_done:'Hoàn tất',
   btn_buy_today:'Mua hôm nay', btn_sell:'Bán', sell_order:'Bán đơn #{n}', to_usdt:'Sang USDT', to_vault:'Sang VAULT',
   sell_amount:'Số lượng bán', est_out:'Bạn nhận', about:'khoảng', confirm_sell:'Xác nhận bán', no_orders:'Chưa có đơn.',
-  sell_note:'Thuế bán EVER 5%; VAULT có thuế riêng (xem chính thức). Gần hạn mức, số lượng bán tự động giảm.',
+  sell_note:'Thuế bán EVER 5%; VAULT có thuế riêng (xem chính thức). ',
   my_div:'Cổ tức của tôi', lp_div:'Cổ tức LP', hold_div:'Cổ tức nắm giữ', node_div:'Cổ tức NODE', bonus_last:'Thưởng tháng trước',
   claim_all:'Rút tất cả', nothing:'Chưa có gì để rút', need200:'Giá trị phải đạt 200 U mới rút được',
   invite_link:'Link mời của tôi', copy:'Sao chép', copied:'Đã chép',
@@ -454,7 +454,7 @@ th: {
   today_pending:'วันนี้: ยังไม่ซื้อ', today_done:'วันนี้: ซื้อแล้ว', order_done:'เสร็จสิ้น',
   btn_buy_today:'ซื้อวันนี้', btn_sell:'ขาย', sell_order:'ขายออเดอร์ #{n}', to_usdt:'เป็น USDT', to_vault:'เป็น VAULT',
   sell_amount:'จำนวนที่ขาย', est_out:'ที่คุณได้รับ', about:'ประมาณ', confirm_sell:'ยืนยันการขาย', no_orders:'ยังไม่มีออเดอร์',
-  sell_note:'ภาษีขาย EVER 5%; VAULT มีภาษีของตัวเอง (ดูทางการ) เมื่อใกล้เพดานโควตา จำนวนขายจะลดลงอัตโนมัติ',
+  sell_note:'ภาษีขาย EVER 5%; VAULT มีภาษีของตัวเอง (ดูทางการ) ',
   my_div:'เงินปันผลของฉัน', lp_div:'ปันผล LP', hold_div:'ปันผลการถือ', node_div:'ปันผล NODE', bonus_last:'โบนัสเดือนที่แล้ว',
   claim_all:'ถอนทั้งหมด', nothing:'ไม่มีให้ถอน', need200:'มูลค่าต้องถึง 200 U จึงถอนได้',
   invite_link:'ลิงก์เชิญของฉัน', copy:'คัดลอก', copied:'คัดลอกแล้ว',
@@ -520,7 +520,7 @@ ja: {
   today_pending:'本日：未購入', today_done:'本日：購入済', order_done:'完了',
   btn_buy_today:'今日の購入', btn_sell:'売却', sell_order:'注文 #{n} を売却', to_usdt:'USDTへ', to_vault:'VAULTへ',
   sell_amount:'売却数量', est_out:'受取予定', about:'約', confirm_sell:'売却を確定', no_orders:'注文はまだありません。',
-  sell_note:'EVER売却税5%。VAULTには独自の税があります（公式参照）。枠の上限に近いと売却数量は自動で減ります。',
+  sell_note:'EVER売却税5%。VAULTには独自の税があります（公式参照）。',
   my_div:'私の配当', lp_div:'LP配当', hold_div:'保有配当', node_div:'NODE配当', bonus_last:'先月のボーナス',
   claim_all:'すべて引き出す', nothing:'引き出せるものはありません', need200:'価値が200 Uに達すると引き出せます',
   invite_link:'私の招待リンク', copy:'コピー', copied:'コピーしました',
@@ -586,7 +586,7 @@ ko: {
   today_pending:'오늘: 미구매', today_done:'오늘: 구매 완료', order_done:'완료',
   btn_buy_today:'오늘 구매', btn_sell:'판매', sell_order:'주문 #{n} 판매', to_usdt:'USDT로', to_vault:'VAULT로',
   sell_amount:'판매 수량', est_out:'받을 금액', about:'약', confirm_sell:'판매 확인', no_orders:'아직 주문이 없습니다.',
-  sell_note:'EVER 판매세 5%; VAULT는 자체 세금이 있습니다(공식 참조). 한도에 가까우면 판매 수량이 자동으로 줄어듭니다.',
+  sell_note:'EVER 판매세 5%; VAULT는 자체 세금이 있습니다(공식 참조). ',
   my_div:'내 배당', lp_div:'LP 배당', hold_div:'보유 배당', node_div:'NODE 배당', bonus_last:'지난달 보너스',
   claim_all:'모두 출금', nothing:'출금할 항목 없음', need200:'가치가 200 U 이상이어야 출금 가능',
   invite_link:'내 초대 링크', copy:'복사', copied:'복사됨',
@@ -652,7 +652,7 @@ id: {
   today_pending:'Hari ini: belum', today_done:'Hari ini: sudah', order_done:'Selesai',
   btn_buy_today:'Beli hari ini', btn_sell:'Jual', sell_order:'Jual pesanan #{n}', to_usdt:'Ke USDT', to_vault:'Ke VAULT',
   sell_amount:'Jumlah jual', est_out:'Anda terima', about:'sekitar', confirm_sell:'Konfirmasi jual', no_orders:'Belum ada pesanan.',
-  sell_note:'Pajak jual EVER 5%; VAULT punya pajak sendiri (lihat resmi). Dekat batas kuota, jumlah jual dikurangi otomatis.',
+  sell_note:'Pajak jual EVER 5%; VAULT punya pajak sendiri (lihat resmi). ',
   my_div:'Dividen saya', lp_div:'Dividen LP', hold_div:'Dividen kepemilikan', node_div:'Dividen NODE', bonus_last:'Bonus bulan lalu',
   claim_all:'Tarik semua', nothing:'Tidak ada yang bisa ditarik', need200:'Nilai harus mencapai 200 U',
   invite_link:'Tautan undangan saya', copy:'Salin', copied:'Disalin',
@@ -749,7 +749,7 @@ tw: {
   today_pending:'今日：待買', today_done:'今日：已買', order_done:'已完成',
   btn_buy_today:'今日買入', btn_sell:'賣出', sell_order:'賣出訂單 #{n}', to_usdt:'換成 USDT', to_vault:'換成 VAULT',
   sell_amount:'賣出數量', est_out:'預計到手', about:'約', confirm_sell:'確認賣出', no_orders:'還沒有訂單，去買入吧。',
-  sell_note:'EVER 賣出稅 5%；VAULT 自帶買賣稅，以官方為準。接近額度上限時，系統會自動減少賣出數量。',
+  sell_note:'EVER 賣出稅 5%；VAULT 自帶買賣稅，以官方為準。賣出多少就按實際到手計入額度，超過 2 倍的部分歸平台，剩下的 EVER 銷毀。',
   my_div:'我的分紅', lp_div:'LP 分紅', hold_div:'持幣分紅', node_div:'NODE 分紅', bonus_last:'上月活躍獎金',
   claim_all:'全部提取', nothing:'暫無可提取', need200:'價值需滿 200 U 才能提取',
   invite_link:'我的邀請連結', copy:'複製', copied:'已複製',
@@ -785,10 +785,10 @@ tw: {
 /* ---- v2 新增文字 ---- */
 (function () {
   const add = (l, o) => Object.assign(window.I18N[l], o);
-  const zh = { total_invest: '总投入', total_ever: '我持有的 EVER', sell_all: '一次性卖出', sell_all_note: '按比例卖出你所有订单里的币，钱包会依次确认几次。', history: '历史记录', no_history: '还没有记录', view: '查看', lp_worth: '约值 {x} U', lp_big: '金额相对池子太大，可能失败，请减少' };
+  const zh = { total_invest: '总投入', total_ever: '我持有的 EVER', sell_all: '一次性卖出', sell_all_note: '按比例卖出你所有订单里的币，只需确认一次。', history: '历史记录', no_history: '还没有记录', view: '查看', lp_worth: '约值 {x} U', lp_big: '金额相对池子太大，可能失败，请减少' };
   add('zh', zh);
-  add('tw', { total_invest: '總投入', total_ever: '我持有的 EVER', sell_all: '一次性賣出', sell_all_note: '按比例賣出你所有訂單裡的幣，錢包會依次確認幾次。', history: '歷史記錄', no_history: '還沒有記錄', view: '查看', lp_worth: '約值 {x} U', lp_big: '金額相對池子太大，可能失敗，請減少' });
-  add('en', { total_invest: 'Total invested', total_ever: 'My EVER', sell_all: 'Sell all at once', sell_all_note: 'Sells the same share of every order. Your wallet will ask you to confirm a few times.', history: 'History', no_history: 'No records yet', view: 'View', lp_worth: 'Worth about {x} U', lp_big: 'Too large for the pool, it may fail. Reduce the amount.' });
+  add('tw', { total_invest: '總投入', total_ever: '我持有的 EVER', sell_all: '一次性賣出', sell_all_note: '按比例賣出你所有訂單裡的幣，只需確認一次。', history: '歷史記錄', no_history: '還沒有記錄', view: '查看', lp_worth: '約值 {x} U', lp_big: '金額相對池子太大，可能失敗，請減少' });
+  add('en', { total_invest: 'Total invested', total_ever: 'My EVER', sell_all: 'Sell all at once', sell_all_note: 'Sells the same share of every order. You only confirm once.', history: 'History', no_history: 'No records yet', view: 'View', lp_worth: 'Worth about {x} U', lp_big: 'Too large for the pool, it may fail. Reduce the amount.' });
   add('ms', { total_invest: 'Jumlah pelaburan', total_ever: 'EVER saya', sell_all: 'Jual semua', history: 'Sejarah', no_history: 'Tiada rekod', view: 'Lihat' });
   add('id', { total_invest: 'Total investasi', total_ever: 'EVER saya', sell_all: 'Jual semua', history: 'Riwayat', no_history: 'Belum ada catatan', view: 'Lihat' });
   add('vi', { total_invest: 'Tổng đầu tư', total_ever: 'EVER của tôi', sell_all: 'Bán tất cả', history: 'Lịch sử', no_history: 'Chưa có giao dịch', view: 'Xem' });
