@@ -127,7 +127,8 @@ function errMsg(e) {
   let raw = ''; try { raw = JSON.stringify(e, (k, v) => (typeof v === 'bigint' ? v.toString() : v)); } catch (x) {} raw += String(e.message || '');
   const hx = raw.match(/0x08c379a0[0-9a-fA-F]+/);
   if (hx) { try { return ethers.AbiCoder.defaultAbiCoder().decode(['string'], '0x' + hx[0].slice(10))[0].slice(0, 140); } catch (x) {} }
-  let m = e.reason || (e.info && e.info.error && e.info.error.message) || e.shortMessage || e.message || String(e);
+  let m = e.reason || (e.error && e.error.message) || (e.info && e.info.error && e.info.error.message) || e.shortMessage || e.message || String(e);
+  if (e.shortMessage === 'could not coalesce error' && !(e.error && e.error.message)) { const mm = raw.match(/"message":"([^"]{3,120})"/); if (mm) m = mm[1]; }
   m = String(m).replace(/^execution reverted:?\s*/i, '').replace(/\(action=.*$/s, '');
   m = m.replace(/:?\s*0x[0-9a-fA-F]{20,}/g, '').trim();
   return m.slice(0, 140);
@@ -283,7 +284,7 @@ async function runTx(fn, label) {
     return true;
   } catch (e) {
     clearToast(id);
-    const m = errMsg(e); if (m !== 'rejected') toast(/INSUFFICIENT_OUTPUT_AMOUNT|price stale|twap/i.test(m) ? t('err_price_moved') : t('tx_fail', { e: m }), 'err', 9000);
+    const m = errMsg(e); if (m !== 'rejected') toast(/INSUFFICIENT_OUTPUT_AMOUNT|price stale|twap/i.test(m) ? t('err_price_moved') : t('tx_fail', { e: m }) + ' [' + VERSION + ']', 'err', 9000);
     return false;
   }
 }
