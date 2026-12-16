@@ -181,7 +181,23 @@ function wrapW(c) {
         try { gas = await rc[n].estimateGas(...args, { from: S.account }); } catch (e) { last = e; if (i < 2) await sleep(2500); }
       }
       if (gas === undefined) throw last;
-      return c[n](...args, { gasLimit: (gas * 13n) / 10n + 30000n });
+      // 只让钱包"发出"交易，拿到交易号就算成功；等待结果用我们自己的节点。
+      // （以前交给钱包自己的节点去等，它一报 could not coalesce error，就会再弹一次确认。）
+      const data = c.interface.encodeFunctionData(n, args);
+      const hash = await S.signer.sendUncheckedTransaction({ to: c.target, data, gasLimit: (gas * 13n) / 10n + 30000n });
+      return {
+        hash,
+        wait: async () => {
+          let rc = null;
+          for (let i = 0; i < 60 && !rc; i++) {
+            try { rc = await rp.getTransactionReceipt(hash); } catch (e) {}
+            if (!rc) await sleep(2500);
+          }
+          if (!rc) throw new Error('等不到确认，请稍后在"记录"里查看');
+          if (rc.status === 0) throw new Error('transaction failed');
+          return rc;
+        },
+      };
     };
     fn.staticCall = (...a) => rc[n].staticCall(...a, { from: S.account });
     o[n] = fn;
@@ -258,14 +274,7 @@ async function runTx(fn, label) {
   try {
     await ensureChain();
     await syncTime();
-    let r;
-    try { r = await fn(); }
-    catch (e) {
-      if (errMsg(e) === 'rejected') throw e;
-      await sleep(3500);           // 钱包节点有时慢一拍（刚授权完），再试
-      try { r = await fn(); }
-      catch (e2) { if (errMsg(e2) === 'rejected') throw e2; await sleep(4000); r = await fn(); }
-    }
+    const r = await fn();   // 不再重发：重发会让钱包再弹一次确认，甚至重复下单
     clearToast(id); id = toast(t('tx_pending'), 'info', 0);
     await r.wait();
     clearToast(id); toast(t('tx_ok'), 'ok');
@@ -686,7 +695,7 @@ function pageRules() {
   const b = (h, p) => `<div class="card"><div class="h3">${t(h)}</div><div class="muted sm" style="line-height:1.7">${t(p)}</div></div>`;
   return `<div class="h2">${t('rules_title')}</div>${b('r1h', 'r1')}${b('r2h', 'r2')}${b('r3h', 'r3')}${b('r4h', 'r4')}<div class="xs muted" style="line-height:1.7">${t('r5')}</div><div class="xs muted center" style="text-align:center">EVER DApp ${VERSION}</div>`;
 }
-const VERSION = 'v28';
+const VERSION = 'v29';
 const HI = {
   ledger: new ethers.Interface(['event Registered(address indexed user,address indexed sponsor)', 'event Invested(address indexed user,uint32 round,uint256 amount,uint256 totalInvested)']),
   entry: new ethers.Interface(['event Bought(address indexed member,address indexed sponsor,uint256 amount,address order,uint256 burned,uint256 toMarketing,uint256 sponsorPaid,uint256 toBonus)']),
