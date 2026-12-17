@@ -709,7 +709,7 @@ function pageRules() {
   const b = (h, p) => `<div class="card"><div class="h3">${t(h)}</div><div class="muted sm" style="line-height:1.7">${t(p)}</div></div>`;
   return `<div class="h2">${t('rules_title')}</div>${b('r1h', 'r1')}${b('r2h', 'r2')}${b('r3h', 'r3')}${b('r4h', 'r4')}<div class="xs muted" style="line-height:1.7">${t('r5')}</div><div class="xs muted center" style="text-align:center">EVER DApp ${VERSION}</div>`;
 }
-const VERSION = 'v34';
+const VERSION = 'v35';
 const HI = {
   ledger: new ethers.Interface(['event Registered(address indexed user,address indexed sponsor)', 'event Invested(address indexed user,uint32 round,uint256 amount,uint256 totalInvested)']),
   entry: new ethers.Interface(['event Bought(address indexed member,address indexed sponsor,uint256 amount,address order,uint256 burned,uint256 toMarketing,uint256 sponsorPaid,uint256 toBonus)']),
@@ -1093,8 +1093,19 @@ function estSell() {
 }
 
 // ------------------------------------------------------------------ 操作
+// 推荐人必须已经是会员；不是（比如浏览器里留着测试网的旧推荐人）就忽略并清掉，改用没有推荐人
+async function validRef() {
+  const r = getRef(); if (!r) return null;
+  try {
+    const m = await R.ledger.members(r);
+    if (m && m.registered) return r;
+    try { localStorage.removeItem('ever_ref'); } catch (e) {}
+    return null;
+  } catch (e) { return r; }
+}
 async function doRegister() {
-  if (!(await runTx(() => W.entry.register(getRef() || ZERO), 'Register'))) return;
+  const rf = await validRef();
+  if (!(await runTx(() => W.entry.register(rf || ZERO), 'Register'))) return;
   await refresh();
 }
 async function doBuy() {
@@ -1107,7 +1118,7 @@ async function doBuy() {
   const est = await amountsOut((amt * 50n) / 100n, [A.usdt, A.wbnb, A.vault, A.ever]);
   const minEver = est === null ? 1n : pctMul(est, NET.buyAdj * (1 - S.slip / 100) * 0.95);
   const member = S.d.m && S.d.m.registered;
-  const sponsor = member ? ZERO : getRef() || ZERO;
+  const sponsor = member ? ZERO : (await validRef()) || ZERO;
   if (await runTx(() => W.entry.buy(sponsor, amt, minEver, dl()), 'Buy EVER ' + num(amt) + ' U')) { await refresh(); }
 }
 async function doBuyToday() {
