@@ -277,10 +277,10 @@ async function runTx(fn, label) {
     await syncTime();
     const r = await fn();   // 不再重发：重发会让钱包再弹一次确认，甚至重复下单
     clearToast(id); id = toast(t('tx_pending'), 'info', 0);
-    await r.wait();
+    const rc = await r.wait();
     clearToast(id); toast(t('tx_ok'), 'ok');
     if (label) histAdd(label, r.hash);
-    S.hist = null;
+    (S.histPend = S.histPend || []).push(rc.blockNumber); // 记下这笔交易，稍后只补这一个区块的记录，不扫链
     return true;
   } catch (e) {
     clearToast(id);
@@ -380,7 +380,11 @@ async function refresh() {
   finally { S.loading = false; }
   render();
   maybeBonusModal();
-  if (S.account && S.ready && !S.hist && !S.histLoading) loadHistory();
+  if (S.account && S.ready && !S.histLoading) {
+    const c = histCacheGet();
+    if (!c) { if (!S.histTried) { S.histTried = true; loadHistory(); } } // 这台设备第一次：找一轮
+    else { if (!S.hist) await histShow(c); histApplyNew(); }               // 以后：直接显示本地记录，只补新的
+  }
   if (S.page === 'market' && S.account && S.ready && !S.mkt) loadMarket();
 }
 
@@ -696,7 +700,7 @@ function pageRules() {
   const b = (h, p) => `<div class="card"><div class="h3">${t(h)}</div><div class="muted sm" style="line-height:1.7">${t(p)}</div></div>`;
   return `<div class="h2">${t('rules_title')}</div>${b('r1h', 'r1')}${b('r2h', 'r2')}${b('r3h', 'r3')}${b('r4h', 'r4')}<div class="xs muted" style="line-height:1.7">${t('r5')}</div><div class="xs muted center" style="text-align:center">EVER DApp ${VERSION}</div>`;
 }
-const VERSION = 'v29';
+const VERSION = 'v30';
 const HI = {
   ledger: new ethers.Interface(['event Registered(address indexed user,address indexed sponsor)', 'event Invested(address indexed user,uint32 round,uint256 amount,uint256 totalInvested)']),
   entry: new ethers.Interface(['event Bought(address indexed member,address indexed sponsor,uint256 amount,address order,uint256 burned,uint256 toMarketing,uint256 sponsorPaid,uint256 toBonus)']),
@@ -728,25 +732,8 @@ async function histOlder() {
   S.histOlderBusy = false; S.hist = null; S.histPct = 0; await loadHistory(false, true);
 }
 const histOlderBtn = () => { const zh = S.lang === 'zh' || S.lang === 'tw'; const c = S.histMore; return `<div class="xs muted center" style="text-align:center;margin-top:6px">${zh ? '默认显示最近 10 天' : 'Showing the last 10 days'}</div><div class="center" style="text-align:center"><span class="tab sm-t" data-act="histolder">${zh ? '查看更早 10 天' : 'Load 10 earlier days'}</span></div>`; };
-async function loadHistory(force, older) {
-  if (!configured || !S.account) return;
-  S.histLoading = true; render();
-  const me = S.account, key = 'ever_hist4_' + CHAIN_ID + '_' + A.ledger + '_' + me;
-  let cache = null;
-  try { const c = JSON.parse(localStorage.getItem(key) || 'null'); if (c && c.rows && c.first != null && !force) cache = c; } catch (e) {}
-  try {
-    const head = await rp.getBlockNumber(), STEP = 9000, orders = (S.d.orders || []).map((o) => o.addr);
-    const mt = pad(me);
-    const cutoff = Math.max(NET.startBlock, head - Math.round(10 * 86400 * (await histBps(head))));
-    if (!cache) { // 默认只记最近 10 天；要更早的，用「查看更早 10 天」
-      cache = { first: cutoff, last: cutoff - 1, rows: [] };
-    } else if (!cache.older && cache.first < cutoff) { // 已经存的记录超过 10 天，旧的去掉；之后只补新的
-      cache.rows = cache.rows.filter((r) => r.b >= cutoff); cache.first = cutoff;
-    }
-    const ev = (i, n) => i.getEvent(n).topicHash;
-    const jobs = [];
-    for (let f = cache.last + 1; f <= head; f += STEP) jobs.push([f, Math.min(head, f + STEP - 1)]);
-    const doChunk = async ([f, to]) => {
+async function histChunk(f, to, me, orders) {
+  const mt = pad(me), ev = (i, n) => i.getEvent(n).topicHash;
       const rows = [];
       const q = (address, topics, iface, kind) => rp.getLogs({ address, topics, fromBlock: f, toBlock: to }).then((ls) => ls.forEach((l) => { try { const p = iface.parseLog(l); rows.push({ b: l.blockNumber, i: l.index, tx: l.transactionHash, tk: l.address, k: kind + ':' + p.name, a: p.args.map((x) => (typeof x === 'bigint' ? x.toString() : String(x))) }); } catch (e) {} }));
       const toks = [A.usdt, A.vault, A.ever];
@@ -768,7 +755,25 @@ async function loadHistory(force, older) {
       if (orders.length) jobsQ.push(q(orders, [[ev(HI.order, 'Bought'), ev(HI.order, 'Sold'), ev(HI.order, 'Settled')]], HI.order, 'order'));
       await Promise.all(jobsQ);
       return rows;
-    };
+}
+
+async function loadHistory(force, older) {
+  if (!configured || !S.account) return;
+  S.histLoading = true; render();
+  const me = S.account, key = 'ever_hist4_' + CHAIN_ID + '_' + A.ledger + '_' + me;
+  let cache = null, old = null;
+  try { const c = JSON.parse(localStorage.getItem(key) || 'null'); if (c && c.rows && c.first != null) { old = c; if (!force) cache = c; } } catch (e) {}
+  try {
+    const head = await rp.getBlockNumber(), STEP = 9000, orders = (S.d.orders || []).map((o) => o.addr);
+    const mt = pad(me);
+    const cutoff = Math.max(NET.startBlock, head - Math.round(10 * 86400 * (await histBps(head))));
+    if (!cache) { // 第一次，或点了 Refresh 找回：从最近 10 天重新找一轮，已经记下的不会丢
+      cache = { first: old ? Math.min(old.first, cutoff) : cutoff, last: cutoff - 1, rows: old ? old.rows : [], ordLast: null };
+      if (old && old.older) cache.older = true;
+    }
+    const jobs = [];
+    for (let f = cache.last + 1; f <= head; f += STEP) jobs.push([f, Math.min(head, f + STEP - 1)]);
+    const doChunk = ([f, to]) => histChunk(f, to, me, orders);
     // 更早的 10 天（用户点了「查看更早」）
     if (cache.pendingFirst != null && cache.pendingFirst < cache.first) {
       const oj = []; for (let f = cache.pendingFirst; f < cache.first; f += STEP) oj.push([f, Math.min(cache.first - 1, f + STEP - 1)]);
@@ -796,7 +801,7 @@ async function loadHistory(force, older) {
       }
       if (!failed && jobs.length > 6) { S.histPct = Math.round(((j + 3) / jobs.length) * 100); if (S.tab === 'home' || true) { try { render(); } catch (e) {} } }
     }
-    if (!failed) cache.last = head;
+    if (!failed) { cache.last = head; cache.ordLast = head; }
     const seen = new Set(); cache.rows = cache.rows.filter((r) => { const k = r.tx + ':' + r.i; if (seen.has(k)) return false; seen.add(k); return true; });
     cache.rows.sort((x, y) => y.b - x.b || y.i - x.i);
     try { localStorage.setItem(key, JSON.stringify(cache)); } catch (e) {}
@@ -809,6 +814,49 @@ async function loadHistory(force, older) {
   } catch (e) { S.hist = S.hist || { rows: [], ts: {}, err: true }; }
   S.histLoading = false; render();
 }
+// ---- 本地记录：打开页面直接显示，不去扫链。只补「我刚做的交易」和「机器人替我买的」
+function histCacheGet() { try { const c = JSON.parse(localStorage.getItem('ever_hist4_' + CHAIN_ID + '_' + A.ledger + '_' + S.account) || 'null'); if (c && c.rows && c.first != null) return c; } catch (e) {} return null; }
+async function histShow(cache) {
+  const tsKey = 'ever_ts_' + CHAIN_ID; let tsMap = {}; try { tsMap = JSON.parse(localStorage.getItem(tsKey) || '{}'); } catch (e) {}
+  const need = [...new Set(cache.rows.slice(0, 200).map((r) => r.b))].filter((b) => !tsMap[b]);
+  await Promise.all(need.map(async (b) => { const bl = await safe(rp.getBlock(b), null); if (bl) tsMap[b] = bl.timestamp; }));
+  try { localStorage.setItem(tsKey, JSON.stringify(tsMap)); } catch (e) {}
+  S.hist = { rows: cache.rows, ts: tsMap };
+}
+function histMerge(cache, rows) {
+  const seen = new Set(); cache.rows = cache.rows.concat(rows).filter((r) => { const k = r.tx + ':' + r.i; if (seen.has(k)) return false; seen.add(k); return true; });
+  cache.rows.sort((x, y) => y.b - x.b || y.i - x.i);
+}
+let histBusy = false;
+async function histApplyNew() {
+  if (histBusy || !configured || !S.account || S.histLoading) return;
+  const cache = histCacheGet(); if (!cache) return;
+  histBusy = true;
+  try {
+    let changed = false;
+    const me = S.account, orders = (S.d.orders || []).map((o) => o.addr);
+    S.histPend = S.histPend || [];
+    const pend = S.histPend.splice(0);
+    for (const bn of pend) { try { histMerge(cache, await histChunk(bn, bn, me, orders)); changed = true; } catch (e) { S.histPend.push(bn); } }
+    // 机器人每天替我买的：只有「订单已买天数」比记录多的时候，才去查这几张订单（不是每次都查）
+    const known = {}; cache.rows.forEach((r) => { if (r.k === 'order:Bought') known[lc(r.tk)] = (known[lc(r.tk)] || 0) + 1; });
+    const behind = (S.d.orders || []).filter((o) => (known[lc(o.addr)] || 0) < o.days);
+    if (behind.length) {
+      const head = await rp.getBlockNumber(); let f = cache.ordLast != null ? cache.ordLast + 1 : Math.max(NET.startBlock, cache.first), ok = true;
+      const topics = [[HI.order.getEvent('Bought').topicHash, HI.order.getEvent('Sold').topicHash, HI.order.getEvent('Settled').topicHash]];
+      for (; f <= head && ok; f += 9000) {
+        const to = Math.min(head, f + 8999);
+        try {
+          const ls = await rp.getLogs({ address: behind.map((o) => o.addr), topics, fromBlock: f, toBlock: to });
+          const rows = []; ls.forEach((l) => { try { const p = HI.order.parseLog(l); rows.push({ b: l.blockNumber, i: l.index, tx: l.transactionHash, tk: l.address, k: 'order:' + p.name, a: p.args.map((x) => (typeof x === 'bigint' ? x.toString() : String(x))) }); } catch (e) {} });
+          histMerge(cache, rows); changed = true; cache.ordLast = to;
+        } catch (e) { ok = false; }
+      }
+    }
+    if (changed) { try { localStorage.setItem('ever_hist4_' + CHAIN_ID + '_' + A.ledger + '_' + me, JSON.stringify(cache)); } catch (e) {} await histShow(cache); render(); }
+  } catch (e) {} finally { histBusy = false; }
+}
+
 function histText(r) {
   if (r.k.startsWith('tr:')) {
     const out = lc(r.a[0]) === lc(S.account), sym = tokSym(r.tk), v = BigInt(r.a[2]);
