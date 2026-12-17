@@ -288,13 +288,7 @@ async function runTx(fn, label) {
     return false;
   }
 }
-async function ensureFresh() {
-  // 主池不再需要快照。只有 VAULT 价格（30 分钟平均价）过期时才更新一次。
-  try { await R.guard.twapPrice(); return; } catch (e) {}
-  const id = toast(t('refresh_price'), 'info', 0);
-  try { const r = await W.guard.observe(); await r.wait(); } catch (e) {}
-  clearToast(id);
-}
+async function ensureFresh() { /* 已去掉平均价：报价永远是当前价，不需要刷新 */ }
 async function ensureAllowance(token, spender, need) {
   const cur = await token.allowance(S.account, spender);
   if (cur >= need) return true;
@@ -700,7 +694,7 @@ function pageRules() {
   const b = (h, p) => `<div class="card"><div class="h3">${t(h)}</div><div class="muted sm" style="line-height:1.7">${t(p)}</div></div>`;
   return `<div class="h2">${t('rules_title')}</div>${b('r1h', 'r1')}${b('r2h', 'r2')}${b('r3h', 'r3')}${b('r4h', 'r4')}<div class="xs muted" style="line-height:1.7">${t('r5')}</div><div class="xs muted center" style="text-align:center">EVER DApp ${VERSION}</div>`;
 }
-const VERSION = 'v30';
+const VERSION = 'v31';
 const HI = {
   ledger: new ethers.Interface(['event Registered(address indexed user,address indexed sponsor)', 'event Invested(address indexed user,uint32 round,uint256 amount,uint256 totalInvested)']),
   entry: new ethers.Interface(['event Bought(address indexed member,address indexed sponsor,uint256 amount,address order,uint256 burned,uint256 toMarketing,uint256 sponsorPaid,uint256 toBonus)']),
