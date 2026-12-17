@@ -694,7 +694,7 @@ function pageRules() {
   const b = (h, p) => `<div class="card"><div class="h3">${t(h)}</div><div class="muted sm" style="line-height:1.7">${t(p)}</div></div>`;
   return `<div class="h2">${t('rules_title')}</div>${b('r1h', 'r1')}${b('r2h', 'r2')}${b('r3h', 'r3')}${b('r4h', 'r4')}<div class="xs muted" style="line-height:1.7">${t('r5')}</div><div class="xs muted center" style="text-align:center">EVER DApp ${VERSION}</div>`;
 }
-const VERSION = 'v31';
+const VERSION = 'v32';
 const HI = {
   ledger: new ethers.Interface(['event Registered(address indexed user,address indexed sponsor)', 'event Invested(address indexed user,uint32 round,uint256 amount,uint256 totalInvested)']),
   entry: new ethers.Interface(['event Bought(address indexed member,address indexed sponsor,uint256 amount,address order,uint256 burned,uint256 toMarketing,uint256 sponsorPaid,uint256 toBonus)']),
@@ -919,7 +919,10 @@ function mktBuyInfo(it) {
   if (a <= 0n) return '';
   if (a > it.left) return t('mk_too_many');
   const c = mkCost(it, a, vt);
-  return t('mk_you_pay', { x: numS(c.total, vt ? 4 : 2), c: vt ? 'VAULT' : 'U' });
+  const base = t('mk_you_pay', { x: numS(c.total, vt ? 4 : 2), c: vt ? 'VAULT' : 'U' });
+  if (!vt) return base;
+  const uTot = (c.total * (S.d.spot || 0n)) / E18; // VAULT 折成 U，方便对照
+  return base + ' ≈ ' + numS(uTot, 4) + ' U';
 }
 function mktCard(it) {
   const mine = S.account && it.seller.toLowerCase() === S.account.toLowerCase();
