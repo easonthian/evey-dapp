@@ -171,6 +171,21 @@ function initContracts() {
 }
 // 写交易前，先用我们自己的节点算好 gas（并提前发现会失败的原因）。
 // 手机钱包自带的节点常常慢半拍或报 "could not coalesce error"，这样就不依赖它。
+// 直接让钱包发交易（不经过 ethers 的包装，错误原样拿到）。
+// 手机钱包自己的节点有时慢半拍，头一两次会直接报错但并没发出交易：没弹确认就失败的，自动再试；点了"拒绝"的不再试。
+async function sendRaw(to, data, gas) {
+  const eth = window.ethereum, from = S.account;
+  let last;
+  for (let i = 0; i < 4; i++) {
+    try { return await eth.request({ method: 'eth_sendTransaction', params: [{ from, to, data, gas: '0x' + gas.toString(16) }] }); }
+    catch (e) {
+      last = e;
+      if (e && (e.code === 4001 || e.code === 'ACTION_REJECTED' || /reject|denied|cancel/i.test(String(e.message || '')))) throw e;
+      if (i < 3) await sleep(2500);
+    }
+  }
+  throw last;
+}
 function wrapW(c) {
   const rc = new ethers.Contract(c.target, c.interface, rp), o = { target: c.target, interface: c.interface, getAddress: () => c.getAddress() };
   c.interface.forEachFunction((f) => {
@@ -185,7 +200,7 @@ function wrapW(c) {
       // 只让钱包"发出"交易，拿到交易号就算成功；等待结果用我们自己的节点。
       // （以前交给钱包自己的节点去等，它一报 could not coalesce error，就会再弹一次确认。）
       const data = c.interface.encodeFunctionData(n, args);
-      const hash = await S.signer.sendUncheckedTransaction({ to: c.target, data, gasLimit: (gas * 13n) / 10n + 30000n });
+      const hash = await sendRaw(c.target, data, (gas * 13n) / 10n + 30000n);
       return {
         hash,
         wait: async () => {
@@ -694,7 +709,7 @@ function pageRules() {
   const b = (h, p) => `<div class="card"><div class="h3">${t(h)}</div><div class="muted sm" style="line-height:1.7">${t(p)}</div></div>`;
   return `<div class="h2">${t('rules_title')}</div>${b('r1h', 'r1')}${b('r2h', 'r2')}${b('r3h', 'r3')}${b('r4h', 'r4')}<div class="xs muted" style="line-height:1.7">${t('r5')}</div><div class="xs muted center" style="text-align:center">EVER DApp ${VERSION}</div>`;
 }
-const VERSION = 'v32';
+const VERSION = 'v34';
 const HI = {
   ledger: new ethers.Interface(['event Registered(address indexed user,address indexed sponsor)', 'event Invested(address indexed user,uint32 round,uint256 amount,uint256 totalInvested)']),
   entry: new ethers.Interface(['event Bought(address indexed member,address indexed sponsor,uint256 amount,address order,uint256 burned,uint256 toMarketing,uint256 sponsorPaid,uint256 toBonus)']),
