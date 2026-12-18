@@ -36,8 +36,8 @@ window.EVER_CONFIG = {
     },
     56: {
       name: 'BNB Smart Chain', chainIdHex: '0x38',
-      rpc: 'https://bsc-dataseed.binance.org',
-      rpcs: ['https://bsc-dataseed.binance.org', 'https://bsc-rpc.publicnode.com', 'https://bsc-dataseed1.defibit.io', 'https://bsc-dataseed1.ninicoin.io', 'https://bsc.drpc.org'],
+      rpc: 'https://bsc-rpc.publicnode.com',
+      rpcs: ['https://bsc-rpc.publicnode.com', 'https://bsc-dataseed.binance.org', 'https://bsc-dataseed1.defibit.io', 'https://bsc-dataseed1.ninicoin.io', 'https://bsc.drpc.org'],
       explorer: 'https://bscscan.com',
       currency: { name: 'BNB', symbol: 'BNB', decimals: 18 },
       startBlock: 139905527,
