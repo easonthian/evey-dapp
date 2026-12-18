@@ -43,7 +43,7 @@ const ABI = {
     'function buy(uint256 id,uint256 amount,bool useVault,uint256 maxTotal)',
     'function cancel(uint256 id)',
   ],
-  lpm: ['function units(address) view returns (uint256)', 'function add(uint256 amount,bool useUsdt,uint256 minUnits,uint256 deadline)', 'function remove(uint256 u,uint256 minVaultOut,uint256 deadline)'],
+  lpm: ['function units(address) view returns (uint256)', 'function recU(address) view returns (uint256)', 'function add(uint256 amount,bool useUsdt,uint256 minUnits,uint256 deadline)', 'function remove(uint256 u,uint256 minVaultOut,uint256 deadline)'],
   guard: [
     'function twapPrice() view returns (uint256)', 'function spotPrice() view returns (uint256)', 'function s1() view returns (uint256 c1,uint256 c2,uint32 t32,uint256 t)', 'function observe()',
     'function lpValueUsdt(uint256) view returns (uint256)', 'function everValueUsdt(uint256) view returns (uint256)',
@@ -342,6 +342,7 @@ async function loadUser() {
     safe(R.lpm.units(u), 0n), safe(R.factory.ordersOf(u), []), safe(R.bonus.currentMonth(), 0n), safe(R.bonus.nextToSettle(), 0n),
   ]);
   d.everBal = await safe(R.ever.balanceOf(u), 0n);
+  d.lpRec = await safe(R.lpm.recU(u), 0n);
   d.m = m; d.usdtBal = usdtBal; d.vaultBal = vaultBal; d.nodes = nodes; d.nodeEarned = earned;
   d.pLP = pLP; d.pHold = pHold; d.pNode = pNode; d.units = units; d.month = Number(month); d.nextSettle = Number(nextSettle);
   const [lpVal, holdVal, lpTotal] = await Promise.all([
@@ -676,7 +677,7 @@ function pageLp() {
       <button class="btn gold big" data-act="lprem">${t('confirm_remove')}</button></div>`;
   } else h += `<div class="card muted center">${t('no_lp')}</div>`;
   h += `<div class="card"><div class="h3">${t('my_lp')}</div>
-    <div class="row"><span class="muted">${t('lp_in')}</span><span>${lpInGet() > 0 ? num(ethers.parseUnits(lpInGet().toFixed(6), 18)) + ' U' : '—'}</span></div>
+    <div class="row"><span class="muted">${t('lp_in')}</span><span>${d.lpRec > 0n ? num(d.lpRec) + ' U' : '—'}</span></div>
     <div class="row"><span class="muted">${t('lp_now')}</span><span class="teal">${t('about')} ${num(d.lpVal)} U</span></div>
     <div class="row"><span class="muted">${t('lp_div2')}</span><span>${num(d.pLP, 4)} VAULT</span></div>
     <button class="btn ${d.pLP > 0n ? 'gold' : 'dark'}" data-act="claimlp" ${d.pLP > 0n ? '' : 'disabled'}>${t('claim_lp')}</button></div>
@@ -709,7 +710,7 @@ function pageRules() {
   const b = (h, p) => `<div class="card"><div class="h3">${t(h)}</div><div class="muted sm" style="line-height:1.7">${t(p)}</div></div>`;
   return `<div class="h2">${t('rules_title')}</div>${b('r1h', 'r1')}${b('r2h', 'r2')}${b('r3h', 'r3')}${b('r4h', 'r4')}<div class="xs muted" style="line-height:1.7">${t('r5')}</div><div class="xs muted center" style="text-align:center">EVER DApp ${VERSION}</div>`;
 }
-const VERSION = 'v35';
+const VERSION = 'v36';
 const HI = {
   ledger: new ethers.Interface(['event Registered(address indexed user,address indexed sponsor)', 'event Invested(address indexed user,uint32 round,uint256 amount,uint256 totalInvested)']),
   entry: new ethers.Interface(['event Bought(address indexed member,address indexed sponsor,uint256 amount,address order,uint256 burned,uint256 toMarketing,uint256 sponsorPaid,uint256 toBonus)']),
