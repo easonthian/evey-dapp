@@ -394,7 +394,7 @@ async function refresh() {
   if (S.account && S.ready && !S.histLoading) {
     const c = histCacheGet();
     if (!c) { if (!S.histTried) { S.histTried = true; loadHistory(); } } // 这台设备第一次：找一轮
-    else { if (!S.hist) await histShow(c); histApplyNew(); }               // 以后：直接显示本地记录，只补新的
+    else { try { if (await histFileApply(c, S.account)) { try { localStorage.setItem('ever_hist4_' + CHAIN_ID + '_' + A.ledger + '_' + S.account, JSON.stringify(c)); } catch (e) {} await histShow(c); } } catch (e) {} if (!S.hist) await histShow(c); histApplyNew(); }               // 以后：直接显示本地记录，只补新的
   }
   if (S.page === 'market' && S.account && S.ready && !S.mkt) loadMarket();
 }
@@ -800,6 +800,7 @@ async function loadHistory(force, older) {
       cache = { first: old ? Math.min(old.first, cutoff) : cutoff, last: cutoff - 1, rows: old ? old.rows : [], ordLast: null };
       if (old && old.older) cache.older = true;
     }
+    try { if (await histFileApply(cache, me)) { try { localStorage.setItem(key, JSON.stringify(cache)); } catch (e) {} await histShow(cache); render(); } } catch (e) {}
     const jobs = [];
     for (let f = cache.last + 1; f <= head; f += STEP) jobs.push([f, Math.min(head, f + STEP - 1)]);
     const doChunk = ([f, to]) => histChunk(f, to, me, orders);
@@ -851,6 +852,82 @@ async function histShow(cache) {
   await Promise.all(need.map(async (b) => { const bl = await safe(rp.getBlock(b), null); if (bl) tsMap[b] = bl.timestamp; }));
   try { localStorage.setItem(tsKey, JSON.stringify(tsMap)); } catch (e) {}
   S.hist = { rows: cache.rows, ts: tsMap };
+}
+// ---- 历史记录文件：同步程序把每个人的操作日志整理成 hist.json / orders.json（免费节点不给翻旧日志）
+let HF = { d: null, t: 0, p: null };
+async function dataFileGet(name, ok) {
+  const urls = (CFG.dataBase ? [CFG.dataBase + name] : []).concat([name]);
+  let best = null;
+  for (const u of urls) {
+    try {
+      const r = await fetch(u + (u.includes('?') ? '&' : '?') + 't=' + Date.now(), { cache: 'no-store' });
+      if (!r.ok) continue;
+      const f = await r.json();
+      if (!f || f.v !== 1 || Number(f.chain) !== CHAIN_ID || !Array.isArray(f.ev) || !ok(f)) continue;
+      if (!best || f.ev.length > best.ev.length) best = f;
+    } catch (e) {}
+  }
+  return best;
+}
+async function histFileGet() {
+  if (HF.d && Date.now() - HF.t < 300000) return HF.d;
+  if (HF.p) return HF.p;
+  HF.p = (async () => {
+    const best = await dataFileGet('hist.json', (f) => Array.isArray(f.keys) && String(f.ledger || '').toLowerCase() === String(A.ledger).toLowerCase());
+    if (best) { HF.d = best; HF.t = Date.now(); }
+    HF.p = null; return best;
+  })();
+  return HF.p;
+}
+// 返回 true 表示合并进了新记录
+async function histFileApply(cache, me) {
+  const f = await histFileGet(); if (!f) return false;
+  const kinds = { ledger: [HI.ledger, 1, 'ledger'], entry: [HI.entry, 2, 'entryRef'], lpm: [HI.lpm, 1, 'lpm'], nodes: [HI.nodes, 1, 'nodes'], dist: [HI.dist, 2, 'dist'], bonus: [HI.bonus, 2, 'bonus'] };
+  const mine = pad(me).toLowerCase(), rows = [];
+  for (const e of f.ev) {
+    try {
+      const [b, i, tx, ai, topics, data] = e, key = f.keys[ai]; if (!key) continue;
+      const tp = topics.map((x) => x.toLowerCase());
+      let kd = kinds[key[0]], iface, kind, ui;
+      if (kd) { iface = kd[0]; ui = kd[1]; kind = kd[2]; }
+      else if (key[0] === 'market') {
+        iface = HI.market; const nm = iface.getEvent(topics[0]) ? iface.getEvent(topics[0]).name : '';
+        if (nm === 'Bought') { if (tp[2] === mine) { ui = 2; kind = 'mktbuy'; } else if (tp[3] === mine) { ui = 3; kind = 'mktsell'; } else continue; }
+        else if (nm === 'Listed' || nm === 'Cancelled') { ui = 2; kind = 'mkt'; } else continue;
+      } else continue;
+      if (tp[ui] !== mine) continue;
+      const p = iface.parseLog({ topics, data }); if (!p) continue;
+      rows.push({ b, i, tx, tk: ethers.getAddress(key[1]), k: kind + ':' + p.name, a: p.args.map((x) => (typeof x === 'bigint' ? x.toString() : String(x))) });
+    } catch (err) {}
+  }
+  try { const orow = await ordFileRows(); if (orow.length) rows.push(...orow); } catch (e) {}
+  if (!rows.length) return false;
+  const n0 = cache.rows.length; histMerge(cache, rows);
+  return cache.rows.length !== n0;
+}
+// 订单记录文件：机器人每天买币、卖出、出局销毁
+let OF = { d: null, t: 0, p: null };
+async function ordFileGet() {
+  if (OF.d && Date.now() - OF.t < 300000) return OF.d;
+  if (OF.p) return OF.p;
+  OF.p = (async () => {
+    const best = await dataFileGet('orders.json', (f) => Array.isArray(f.orders) && A.factory && String(f.factory || '').toLowerCase() === String(A.factory).toLowerCase());
+    if (best) { OF.d = best; OF.t = Date.now(); }
+    OF.p = null; return best;
+  })();
+  return OF.p;
+}
+async function ordFileRows() {
+  const mine = new Set((S.d.orders || []).map((o) => lc(o.addr))); if (!mine.size) return [];
+  const f = await ordFileGet(); if (!f) return [];
+  const names = ['Bought', 'Sold', 'Settled'], out = [];
+  for (const e of f.ev) {
+    const ad = f.orders[e[3]]; if (!ad || !mine.has(lc(ad))) continue;
+    const nm = names[e[4]], w = e.slice(5).map((x) => String(x));
+    const a = nm === 'Sold' ? [w[0], w[1] === '1' || w[1] === 'true' ? 'true' : 'false', w[2], w[3]] : w;
+    out.push({ b: e[0], i: e[1], tx: e[2], tk: ethers.getAddress(ad), k: 'order:' + nm, a });
+  }
+  return out;
 }
 function histMerge(cache, rows) {
   const seen = new Set(); cache.rows = cache.rows.concat(rows).filter((r) => { const k = r.tx + ':' + r.i; if (seen.has(k)) return false; seen.add(k); return true; });
