@@ -399,22 +399,40 @@ async function refresh() {
 }
 
 // ---- 团队（读 Registered 事件，本地缓存）
+// ---- 团队名单文件：同步程序把全部「注册」记录存在 GitHub，网站先读它，再只补最近的
+async function regsFileGet() {
+  const urls = (CFG.dataBase ? [CFG.dataBase + 'regs.json'] : []).concat(['regs.json']);
+  let best = null;
+  for (const u of urls) {
+    try {
+      const r = await fetch(u + (u.indexOf('?') < 0 ? '?t=' + Date.now() : ''), { cache: 'no-store' }); if (!r.ok) continue;
+      const f = await r.json();
+      if (!f || f.v !== 1 || Number(f.chain) !== CHAIN_ID || !Array.isArray(f.regs) || !Number.isFinite(f.last)) continue;
+      if (String(f.ledger || '').toLowerCase() !== String(A.ledger).toLowerCase()) continue;
+      if (!best || f.regs.length > best.regs.length) best = f;
+    } catch (e) {}
+  }
+  return best;
+}
 async function loadTeam(force) {
   if (!configured || !S.account) return;
   const key = 'ever_team_' + CHAIN_ID + '_' + A.ledger;
   let cache = { last: NET.startBlock - 1, regs: [] };
   try { const c = JSON.parse(localStorage.getItem(key) || 'null'); if (c && c.regs && !force) cache = c; } catch (e) {}
+  const ff = await regsFileGet();
+  if (ff && ff.last > cache.last) cache = { last: ff.last, regs: ff.regs.slice() };
+  const haveData = cache.regs.length > 0;
   const head = await rp.getBlockNumber();
   const STEP = 4000;
   const jobs = [];
   for (let f = cache.last + 1; f <= head; f += STEP) jobs.push([f, Math.min(head, f + STEP - 1)]);
-  const out = [];
+  const out = []; let tailFailed = false;
   for (let i = 0; i < jobs.length; i += 6) {
     const part = await Promise.all(jobs.slice(i, i + 6).map((j) => safe(R.ledger.queryFilter(R.ledger.filters.Registered(), j[0], j[1]), null)));
-    if (part.some((x) => x === null)) { return S.team ? null : (S.team = { err: true }); }
+    if (part.some((x) => x === null)) { if (!haveData) return S.team ? null : (S.team = { err: true }); tailFailed = true; break; }
     part.forEach((p) => p.forEach((l) => out.push([l.args.user, l.args.sponsor])));
   }
-  cache.regs = cache.regs.concat(out); cache.last = head;
+  if (!tailFailed) { cache.regs = cache.regs.concat(out); cache.last = head; }
   try { localStorage.setItem(key, JSON.stringify(cache)); } catch (e) {}
   const kids = {};
   cache.regs.forEach(([u, s]) => { (kids[s] = kids[s] || []).push(u); });

@@ -2,6 +2,7 @@
 // 上主网时：把 56 里的 a.ever ... a.pair 填上部署脚本打印的地址，startBlock 填部署区块号，再把 active 改成 56。
 window.EVER_CONFIG = {
   active: 56,
+  dataBase: 'https://raw.githubusercontent.com/easonthian/bullishworld-data/main/ever/',
   networks: {
     97: {
       name: 'BSC Testnet', chainIdHex: '0x61',
