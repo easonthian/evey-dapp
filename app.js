@@ -320,15 +320,40 @@ async function ensureAllowance(token, spender, need) {
 // 向下取 3 位小数（不进位，不显示一长串），MAX 用
 const fl3 = (w) => { const x = ethers.formatUnits(w, 18); const [i, f = ''] = x.split('.'); const r = (i + '.' + f.slice(0, 3).padEnd(3, '0')).replace(/0+$/, '').replace(/\.$/, ''); return r === '' ? '0' : r; };
 const todayNum = () => Math.floor(Date.now() / 1000 / 86400);
+// ---- 全网销毁：累计 = 死亡地址余额（链上实时）；昨日 = 同步程序存的 burn.json（按马来西亚时间分天）
+let BF = { d: null, t: 0 };
+async function burnYesterday() {
+  if (!BF.d || Date.now() - BF.t > 300000) {
+    const cfg = CFG;
+    const urls = (cfg.dataBase ? [cfg.dataBase + 'burn.json'] : []).concat(['burn.json']);
+    for (const u of urls) {
+      try {
+        const r = await fetch(u + (u.includes('?') ? '&' : '?') + 't=' + Date.now(), { cache: 'no-store' }); if (!r.ok) continue;
+        const f = await r.json();
+        if (!f || f.v !== 1 || Number(f.chain) !== CHAIN_ID || !f.days || String(f.token || '').toLowerCase() !== String(A.ever).toLowerCase()) continue;
+        BF = { d: f, t: Date.now() }; break;
+      } catch (e) {}
+    }
+  }
+  if (!BF.d) return null;
+  const day = Math.floor((Date.now() / 1000 + 28800) / 86400) - 1;
+  return BigInt(BF.d.days[String(day)] || '0');
+}
+function burnCard(d) {
+  d = d || S.d || {};
+  const v = (x) => (x == null ? '—' : num(x, 0));
+  return `<div class="card"><div class="row muted sm"><span>${t('burn_h')}</span></div><div class="row"><div><div class="xs muted">${t('burn_total')}</div><div class="big-n m">${v(d.burned)} <small>${'EVER'}</small></div></div><div style="text-align:right"><div class="xs muted">${t('burn_yest')}</div><div class="big-n m">${v(d.burnYest)} <small>${'EVER'}</small></div></div></div></div>`;
+}
 async function loadPublic() {
   if (!configured) return;
   const d = S.d;
-  const [s1, price, rs, t0, spot] = await Promise.all([
+  const [s1, price, rs, t0, spot, burned0, burnY] = await Promise.all([
     safe(R.guard.s1(), null), safe(R.guard.twapPrice(), 0n), safe(R.pair.getReserves(), null), safe(R.pair.token0(), null), safe(R.guard.spotPrice(), 0n),
+    safe(R.ever.balanceOf('0x000000000000000000000000000000000000dEaD'), d.burned), safe(burnYesterday(), null),
   ]);
   d.obs = s1 ? Number(s1.t) : 0;
   d.botOk = Math.floor(Date.now() / 1000) - d.obs < 90 * 60;
-  d.price = price;
+  d.price = price; d.burned = burned0; if (burnY !== null) d.burnYest = burnY;
   if (rs && t0) { const v0 = t0.toLowerCase() === A.vault.toLowerCase(); d.rVault = v0 ? rs[0] : rs[1]; d.rEver = v0 ? rs[1] : rs[0]; }
   d.spot = spot;
 }
@@ -470,7 +495,7 @@ function bar(pct, col) { return `<div class="bar"><div style="width:${Math.max(0
 function landing() {
   const f = [['◎', 'f1h', 'f1p'], ['◆', 'f2h', 'f2p'], ['★', 'f3h', 'f3p'], ['▲', 'f4h', 'f4p']];
   return `<div class="hero-top"><img src="logo.png" alt="EVER" class="hero-ring"><img src="ever-word.png" alt="EVER" class="hero-word"><div class="tag">${t('hero_tag')}</div></div>`
-    + f.map(([ic, h, p]) => `<div class="card"><div class="feat"><div class="ic">${ic}</div><div><b>${t(h)}</b><p>${t(p)}</p></div></div></div>`).join('') + connectCard();
+    + f.map(([ic, h, p]) => `<div class="card"><div class="feat"><div class="ic">${ic}</div><div><b>${t(h)}</b><p>${t(p)}</p></div></div></div>`).join('') + burnCard(S.d) + connectCard();
 }
 const lc = (x) => String(x || '').toLowerCase();
 function cpOf(r) { return lc(r.a[0]) === lc(S.account) ? r.a[1] : r.a[0]; }
@@ -541,7 +566,7 @@ function pageHome() {
   const d = S.d; if (!S.ready || !d.m) return `<div class="card center muted">${t('loading')}</div>`;
   const m = d.m; let h = '';
   if (!m.registered) h += `<div class="card"><div class="muted sm">${t('register_hint')}</div><button class="btn dark" data-act="register" style="margin-top:10px">${t('register_btn')}</button></div>`;
-  h += assetsCard(d);
+  h += assetsCard(d) + burnCard(d);
   const cap = m.invested * 2n;
   const pct = cap > 0n ? Number((m.income * 10000n) / cap) / 100 : 0;
   h += `<div class="card"><div class="row muted sm"><span>${t('quota_title')}</span><span>${t('round', { n: m.round })}</span></div>
@@ -973,8 +998,8 @@ function histText(r) {
   if (kind === 'ledger' && name === 'Registered') return t('h_register');
   if (kind === 'ledger') return t('h_invest', { a: n(2) });
   if (kind === 'entryRef') return BigInt(a[6]) > 0n ? t('h_reward', { a: n(6) }) : null;
-  if (kind === 'lpm' && name === 'LiquidityAdded') return t('h_lp_add', { a: n(1) });
-  if (kind === 'lpm') return t('h_lp_rm', { a: n(2) });
+  if (kind === 'lpm' && name === 'LiquidityAdded') return '+ ' + t('h_lp_add', { a: n(1) });
+  if (kind === 'lpm') return '− ' + t('h_lp_rm', { a: n(2) });
   if (kind === 'nodes') return t('h_node', { a: a[1], b: n(2) });
   if (kind === 'dist') return t('h_claim' + a[0], { a: n(2, 4) });
   if (kind === 'bonus') return t('h_bonus', { a: n(2) });
@@ -984,7 +1009,7 @@ function histText(r) {
   if (kind === 'mktsell') return t('h_mk_sell', { a: n(3, 0), b: n(5, a[4] === 'true' ? 4 : 2), c: a[4] === 'true' ? 'VAULT' : 'U' });
   if (kind === 'order' && name === 'Bought') return t('h_daily', { a: n(1, 3), b: n(2, 0) });
   if (kind === 'order' && name === 'Sold') return t('h_sold', { a: n(0, 0), b: n(3, a[1] === 'true' ? 2 : 4), c: a[1] === 'true' ? 'U' : 'VAULT' });
-  if (kind === 'order') return t('h_settled', { a: n(0, 0) });
+  if (kind === 'order') return '− ' + t('h_settled', { a: n(0, 0) });
   return null;
 }
 function histModalHtml() {
