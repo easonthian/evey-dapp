@@ -323,26 +323,28 @@ const todayNum = () => Math.floor(Date.now() / 1000 / 86400);
 async function loadPublic() {
   if (!configured) return;
   const d = S.d;
-  const s1 = await safe(R.guard.s1(), null);
+  const [s1, price, rs, t0, spot] = await Promise.all([
+    safe(R.guard.s1(), null), safe(R.guard.twapPrice(), 0n), safe(R.pair.getReserves(), null), safe(R.pair.token0(), null), safe(R.guard.spotPrice(), 0n),
+  ]);
   d.obs = s1 ? Number(s1.t) : 0;
   d.botOk = Math.floor(Date.now() / 1000) - d.obs < 90 * 60;
-  d.price = await safe(R.guard.twapPrice(), 0n);
-  const rs = await safe(R.pair.getReserves(), null), t0 = await safe(R.pair.token0(), null);
+  d.price = price;
   if (rs && t0) { const v0 = t0.toLowerCase() === A.vault.toLowerCase(); d.rVault = v0 ? rs[0] : rs[1]; d.rEver = v0 ? rs[1] : rs[0]; }
-  d.spot = await safe(R.guard.spotPrice(), 0n);
+  d.spot = spot;
 }
 async function loadUser() {
   if (!configured || !S.account) return;
   const d = S.d, u = S.account;
-  const [m, usdtBal, vaultBal, nodes, earned, pLP, pHold, pNode, wLP, wHold, units, orders, month, nextSettle] = await Promise.all([
+  const [m, usdtBal, vaultBal, nodes, earned, pLP, pHold, pNode, wLP, wHold, units, orders, month, nextSettle, everBal0, lpRec0] = await Promise.all([
     safe(R.ledger.members(u), null), safe(R.usdt.balanceOf(u), 0n), safe(R.vault.balanceOf(u), 0n),
     safe(R.dist.nodes(u), 0n), safe(R.dist.nodeEarnedUsdt(u), 0n),
     safe(R.dist.pendingOf(0, u), 0n), safe(R.dist.pendingOf(1, u), 0n), safe(R.dist.pendingOf(2, u), 0n),
     safe(R.dist.weight(0, u), 0n), safe(R.dist.weight(1, u), 0n),
     safe(R.lpm.units(u), 0n), safe(R.factory.ordersOf(u), []), safe(R.bonus.currentMonth(), 0n), safe(R.bonus.nextToSettle(), 0n),
+    safe(R.ever.balanceOf(u), 0n), safe(R.lpm.recU(u), 0n),
   ]);
-  d.everBal = await safe(R.ever.balanceOf(u), 0n);
-  d.lpRec = await safe(R.lpm.recU(u), 0n);
+  d.everBal = everBal0;
+  d.lpRec = lpRec0;
   d.m = m; d.usdtBal = usdtBal; d.vaultBal = vaultBal; d.nodes = nodes; d.nodeEarned = earned;
   d.pLP = pLP; d.pHold = pHold; d.pNode = pNode; d.units = units; d.month = Number(month); d.nextSettle = Number(nextSettle);
   const [lpVal, holdVal, lpTotal] = await Promise.all([
@@ -364,12 +366,11 @@ async function loadUser() {
   }));
   // 活跃奖金：最近 6 个已结算的月份
   d.bonusMonths = [];
-  for (let k = d.nextSettle - 1; k >= Math.max(0, d.nextSettle - 6); k--) {
-    const p = await safe(R.bonus.pending(k, u), [0n, 0n]);
-    if (p[1] > 0n) d.bonusMonths.push({ month: k, shares: Number(p[0]), amount: p[1] });
-  }
+  const ks = []; for (let k = d.nextSettle - 1; k >= Math.max(0, d.nextSettle - 6); k--) ks.push(k);
+  const [bps, refsN] = await Promise.all([Promise.all(ks.map((k) => safe(R.bonus.pending(k, u), [0n, 0n]))), safe(R.bonus.refs(d.month, u), 0n)]);
+  ks.forEach((k, i) => { const p = bps[i]; if (p[1] > 0n) d.bonusMonths.push({ month: k, shares: Number(p[0]), amount: p[1] }); });
   d.bonusTotal = d.bonusMonths.reduce((a, x) => a + x.amount, 0n);
-  d.refsNow = Number(await safe(R.bonus.refs(d.month, u), 0n));
+  d.refsNow = Number(refsN);
   d.sponsor = m && m.registered ? m.sponsor : ZERO;
 }
 // 给用户看的数字：直接按「当前池子 + 当前价格」算，实时的，不用快照
