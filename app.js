@@ -324,6 +324,30 @@ const fl3 = (w) => { const x = ethers.formatUnits(w, 18); const [i, f = ''] = x.
 const todayNum = () => Math.floor(Date.now() / 1000 / 86400);
 // ---- 全网销毁：累计 = 死亡地址余额（链上实时）；昨日 = 同步程序存的 burn.json（按马来西亚时间分天）
 let BF = { d: null, t: 0 };
+// ---- 补最新数据：文件里的数据最多晚几分钟，这里再读链上「文件之后」的日志补上（读不到就用文件的，不影响显示）
+const DEADA = '0x000000000000000000000000000000000000dEaD';
+async function tailLogs(filter, from, to) {
+  if (to - from > 9000 || to < from) return to < from ? [] : null; // 文件太旧，免费节点读不到，就不补了
+  const out = [];
+  for (let a = from; a <= to; a += 3000) {
+    const b = Math.min(to, a + 2999); let got = null;
+    for (let k = 0; k < 3 && got === null; k++) { try { got = await rp.getLogs({ ...filter, fromBlock: a, toBlock: b }); } catch (e) { await sleep(500 * (k + 1)); } }
+    if (got === null) return null;
+    out.push(...got);
+  }
+  return out;
+}
+const BLK_TS = {};
+async function blockTime(n) { if (BLK_TS[n]) return BLK_TS[n]; const b = await rp.getBlock(n); BLK_TS[n] = b.timestamp; return b.timestamp; }
+let BTL = { head: 0, extra: 0n, t: 0 };
+async function burnTail(f, day) {
+  if (Date.now() - BTL.t < 45000 && BTL.last === f.last) return BTL.extra;
+  const head = await rp.getBlockNumber();
+  const ls = await tailLogs({ address: A.ever, topics: [ethers.id('Transfer(address,address,uint256)'), null, ethers.zeroPadValue(DEADA, 32)] }, f.last + 1, head - 1);
+  let extra = 0n;
+  if (ls) for (const g of ls) { const ts = await blockTime(g.blockNumber); if (Math.floor((ts + 28800) / 86400) === day) extra += BigInt(g.data); }
+  BTL = { head, extra, t: Date.now(), last: f.last }; return extra;
+}
 async function burnYesterday() {
   if (!BF.d || Date.now() - BF.t > 300000) {
     const cfg = CFG;
@@ -339,7 +363,8 @@ async function burnYesterday() {
   }
   if (!BF.d) return null;
   const day = Math.floor((Date.now() / 1000 + 28800) / 86400) - 1;
-  return BigInt(BF.d.days[String(day)] || '0');
+  let extra = 0n; try { extra = await burnTail(BF.d, day); } catch (e) {}
+  return BigInt(BF.d.days[String(day)] || '0') + extra;
 }
 function burnCard(d) {
   d = d || S.d || {};
