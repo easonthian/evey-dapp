@@ -630,7 +630,7 @@ function pageHome() {
     <div class="row"><span class="muted">${t('bonus_last')}</span><span class="teal">${num(d.bonusTotal || 0n)} U</span></div>
     <button class="btn ${(d.pLP > 0n || d.pHold > 0n || d.pNode > 0n || (d.bonusMonths || []).length) ? 'gold' : 'dark'}" data-act="claimall" ${(d.pLP > 0n || d.pHold > 0n || d.pNode > 0n || (d.bonusMonths || []).length) ? '' : 'disabled'} style="margin-top:6px">${t('claim_all')}</button></div>`;
   if (CHAIN_ID === 97) { const zh = S.lang === 'zh' || S.lang === 'tw'; h += `<div class="card"><div class="h3">${zh ? '测试币（仅测试网）' : 'Test tokens (testnet only)'}</div><div class="xs muted">${zh ? '领 10,000 测试 USDT 和 10,000 测试 VAULT。测试 BNB 要去水龙头领。' : 'Get 10,000 test USDT and VAULT. Test BNB comes from a faucet.'}</div><button class="btn dark" data-act="faucet">${zh ? '领取测试币' : 'Get test tokens'}</button></div>`; }
-  h += flowBlock('hs_flow', ['f_buy', 'f_lp', 'f_node', 'f_mkt', 'f_claim', 'f_order', 'f_other'], true) + histBlock('hs_daily', ['daily']) + histBlock('hs_sell', ['sell']) + histBlock('hs_claim', ['lpclaim', 'holdclaim', 'nodeclaim', 'bonus']);
+  h += histEntry();
   return h;
 }
 function assetsCard(d) {
@@ -1053,6 +1053,74 @@ function histModalHtml() {
     <div class="xs muted">${t('h_note')}</div>
     ${S.histLoading && !rows.length ? `<div class="muted center sm">${t('loading')}</div>` : rows.length ? rows.map(({ r, tx }) => `<div class="row sm" style="border-bottom:1px solid var(--bd);padding:9px 0;align-items:flex-start"><span style="flex:1">${esc(tx)}<div class="xs muted">${h.ts[r.b] ? new Date(h.ts[r.b] * 1000).toLocaleString(LOCALES[S.lang] || 'en-US') : '#' + r.b}</div></span><a class="teal xs" style="text-decoration:underline;margin-left:10px" target="_blank" rel="noopener" href="${NET.explorer}/tx/${esc(r.tx)}">${t('view')}</a></div>`).join('') : `<div class="muted center sm">${t('no_history')}</div>`}</div></div>`;
 }
+// ---- 历史记录页（和 Bullish 一样：分类按钮 + 点进去看详情）
+const HG_ORDER = ['buy', 'sell', 'reinv', 'lock', 'lp', 'node', 'div', 'team', 'reg', 'market', 'flow'];
+function hGroup(r) {
+  if (r.k.startsWith('tr:')) return 'flow';
+  const c = histCat(r);
+  if (c === 'buy' || c === 'daily') return 'buy';
+  if (c === 'sell') return 'sell';
+  if (c === 'reinv' || c === 'reinvadd') return 'reinv';
+  if (c === 'lock') return 'lock';
+  if (c === 'lp') return 'lp';
+  if (c === 'node') return 'node';
+  if (c === 'lpclaim' || c === 'holdclaim' || c === 'nodeclaim') return 'div';
+  if (c === 'ref' || c === 'bonus') return 'team';
+  if (c === 'reg') return 'reg';
+  if (c === 'market') return 'market';
+  return '';
+}
+function hRows() {
+  const h = S.hist; if (!h) return [];
+  const f = S.hf || 'all', days = +(S.hp || 0), q = (S.hq || '').trim().toLowerCase(), now = Date.now() / 1000;
+  const out = [];
+  h.rows.forEach((r, i) => {
+    const g = hGroup(r); if (!g) return;
+    if (f === 'all' ? g === 'flow' : g !== f) return;
+    const tx = histText(r); if (!tx) return;
+    const ts = h.ts[r.b] || 0;
+    if (days > 0 && (!ts || now - ts > days * 86400)) return;
+    if (q && !(tx.toLowerCase().includes(q) || (hLabel(g)).toLowerCase().includes(q))) return;
+    out.push({ r, tx, g, ts, i });
+  });
+  return out;
+}
+function hLabel(g) { return t('hg_' + g); }
+function hTime(ts, b) { return ts ? new Date(ts * 1000).toLocaleString(LOCALES[S.lang] || 'en-US') : '#' + b; }
+function histEntry() {
+  return `<div class="card"><button class="btn dark big" data-act="go" data-p="hist">${t('hist_entry')}</button></div>`;
+}
+function pageHist() {
+  if (!S.account) return `<div class="h2">${t('hist_title')}</div>` + connectCard();
+  const h = S.hist;
+  const present = {}; if (h) h.rows.forEach((r) => { const g = hGroup(r); if (g && histText(r)) present[g] = true; });
+  const chips = ['all'].concat(HG_ORDER.filter((g) => present[g]));
+  const f = S.hf || 'all', rows = hRows(), lim = S.hn || 20;
+  const row = (x) => `<div class="hrow" data-act="hdetail" data-v="${x.i}" style="cursor:pointer"><span style="flex:1"><div class="xs teal">${esc(hLabel(x.g))}</div>${esc(x.tx)}<div class="xs muted">${hTime(x.ts, x.r.b)}</div></span><span class="muted">›</span></div>`;
+  return `<div class="row"><div class="h2">${t('hist_title')}</div><span class="tab sm-t" data-act="histrefresh">${t('h_refresh')}</span></div>
+    <div class="card"><div class="row g8" style="flex-wrap:wrap;gap:8px">${chips.map((g) => `<span class="tab sm-t ${f === g ? 'on' : ''}" data-act="hgrp" data-v="${g}">${g === 'all' ? t('hist_all') : hLabel(g)}</span>`).join('')}</div>
+    <div class="row g8" style="gap:8px;margin-top:10px">${[['0', 'hist_p0'], ['1', 'hist_p1'], ['7', 'hist_p7']].map(([v, k]) => `<span class="tab sm-t ${String(S.hp || 0) === v ? 'on' : ''}" data-act="hper" data-v="${v}">${t(k)}</span>`).join('')}</div>
+    <div class="inp" style="margin-top:10px"><input id="hq" type="search" placeholder="${esc(t('hist_search'))}" value="${esc(S.hq || '')}" style="font-size:15px"></div></div>
+    <div class="card">${S.histLoading && !rows.length ? `<div class="muted center sm">${t('loading')}</div>` : rows.length ? rows.slice(0, lim).map(row).join('') : `<div class="muted center sm">${t('no_history')}</div>`}
+    ${rows.length > lim ? `<div class="center" style="text-align:center;margin-top:8px"><span class="tab sm-t" data-act="hmore2">${t('hist_more')}</span></div>` : ''}${histOlderBtn()}</div>`;
+}
+function histDetailHtml() {
+  const x = S.hd; if (!x) return '';
+  const tx = r2tx(x);
+  return `<div class="modal" data-act="hbg"><div class="sheet" style="text-align:left"><div class="row"><div class="h3">${t('hist_detail')}</div></div>
+    <div class="row sm"><span class="muted">${t('hist_type')}</span><span>${esc(hLabel(x.g))}</span></div>
+    <div class="sm" style="line-height:1.5;word-break:break-word">${esc(x.tx)}</div>
+    <div class="row sm"><span class="muted">${t('hist_time')}</span><span>${hTime(x.ts, x.r.b)}</span></div>
+    <div class="row sm"><span class="muted">${t('hist_hash')}</span><span class="xs" style="word-break:break-all;text-align:right;max-width:70%">${esc(tx)}</span></div>
+    <button class="btn dark" data-act="copy" data-v="${esc(tx)}">${t('hist_copy')}</button>
+    <a class="btn gold" target="_blank" rel="noopener" href="${NET.explorer}/tx/${esc(tx)}" style="text-align:center;text-decoration:none">${t('hist_scan')}</a>
+    <button class="btn dark" data-act="hclose">${t('hist_close')}</button></div></div>`;
+}
+function r2tx(x) { return x.r.tx || ''; }
+document.addEventListener('input', (ev) => {
+  if (ev.target && ev.target.id === 'hq') { S.hq = ev.target.value; S.hn = 20; render(); }
+});
+
 function bonusModalHtml() {
   const b = S.bonusModal; if (!b) return '';
   return `<div class="modal"><div class="sheet"><div class="h3">${t('bonus_title')}</div>
@@ -1200,10 +1268,11 @@ function render() {
   if (S.page === 'home') body = pageHome();
   else if (S.page === 'market') body = pageMarket();
   else if (S.page === 'buy' || S.page === 'node') body = pageBuy();
+  else if (S.page === 'hist') body = pageHist();
   else if (S.page === 'lp') body = pageLp();
   else if (S.page === 'team') body = pageTeam();
   else body = pageRules();
-  app.innerHTML = header() + `<main>${body}</main>` + nav() + bonusModalHtml() + '<div id="toasts"></div>';
+  app.innerHTML = header() + `<main>${body}</main>` + nav() + bonusModalHtml() + histDetailHtml() + '<div id="toasts"></div>';
   drawToasts();
   if (keep) { const el = document.getElementById(keep.id); if (el) { el.focus(); try { el.setSelectionRange(keep.s, keep.s); } catch (e) {} } }
   if (S.sellOpen) estSell();
@@ -1395,7 +1464,7 @@ document.addEventListener('click', async (ev) => {
   const a = el.dataset.act, v = el.dataset.v;
   if (a === 'langmenu') { menu.hidden = !menu.hidden; S.langOpen = !menu.hidden; return; }
   if (a === 'lang') { const v = el.dataset.l; S.lang = v; S.langOpen = false; try { localStorage.setItem('ever_lang', v); } catch (e) {} document.documentElement.lang = LOCALES[v]; render(); return; }
-  if (a === 'go') { S.page = el.dataset.p; S.sellOpen = false; location.hash = '#' + S.page; render(); window.scrollTo(0, 0); if (S.page === 'team' && S.account && !S.team) loadTeam(); if (S.page === 'market') loadMarket(); return; }
+  if (a === 'go') { S.page = el.dataset.p; S.sellOpen = false; location.hash = '#' + S.page; render(); window.scrollTo(0, 0); if (S.page === 'team' && S.account && !S.team) loadTeam(); if (S.page === 'hist' && S.account && !S.hist) loadHistory(); if (S.page === 'market') loadMarket(); return; }
   if (a === 'connect') return connect();
   if (a === 'copy') { try { await navigator.clipboard.writeText(el.dataset.v); } catch (e) {} toast(t('copied'), 'ok', 1500); return; }
   if (a === 'faucet') {
@@ -1407,6 +1476,12 @@ document.addEventListener('click', async (ev) => {
   if (a === 'buytoday') return doBuyToday();
   if (a === 'sellopen') { S.sellOpen = !S.sellOpen; S.sellPct = 100; render(); return; }
   if (a === 'hist') { S.histOpen = !S.histOpen; render(); if (S.histOpen && !S.hist) loadHistory(); return; }
+  if (a === 'hgrp') { S.hf = v; S.hn = 20; render(); return; }
+  if (a === 'hper') { S.hp = v; S.hn = 20; render(); return; }
+  if (a === 'hmore2') { S.hn = (S.hn || 20) + 20; render(); return; }
+  if (a === 'hdetail') { S.hd = hRows().find((x) => String(x.i) === v) || null; render(); return; }
+  if (a === 'hclose') { S.hd = null; render(); return; }
+  if (a === 'hbg') { if (ev.target === el) { S.hd = null; render(); } return; }
   if (a === 'histrefresh') { loadHistory(true); return; }
   if (a === 'flowtok') { S.flowTok = v; render(); return; }
   if (a === 'histmore') { S.hOpen[el.dataset.v] = !S.hOpen[el.dataset.v]; render(); return; }
@@ -1455,7 +1530,7 @@ async function boot() {
   const q = new URLSearchParams(location.search).get('ref');
   if (q && ethers.isAddress(q)) { try { localStorage.setItem('ever_ref', ethers.getAddress(q)); } catch (e) {} }
   const h = (location.hash || '').replace('#', '');
-  if (['home', 'buy', 'node', 'market', 'lp', 'team', 'rules'].includes(h)) S.page = h;
+  if (['home', 'buy', 'node', 'market', 'lp', 'team', 'rules', 'hist'].includes(h)) S.page = h;
   initContracts();
   render();
   hookWallet();
