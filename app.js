@@ -784,9 +784,12 @@ function pageTeam() {
   h += histBlock('hs_ref', ['ref']);
   return h;
 }
+function rulesVisual() { try { return window.RULESX ? window.RULESX.html(S.lang) : ''; } catch (e) { return ''; } }
+const RXD_DETAIL = { zh: '详细条款', tw: '詳細條款', en: 'Full terms', ms: 'Terma penuh', hi: 'पूरी शर्तें', vi: 'Điều khoản chi tiết', th: 'เงื่อนไขทั้งหมด', ja: '詳細な規約', ko: '상세 약관', id: 'Ketentuan lengkap' };
+function rxd(k) { return RXD_DETAIL[S.lang] || RXD_DETAIL.en; }
 function pageRules() {
   const b = (h, p) => `<div class="card"><div class="h3">${t(h)}</div><div class="muted sm" style="line-height:1.7">${t(p)}</div></div>`;
-  return `<div class="h2">${t('rules_title')}</div>${b('r1h', 'r1')}${b('r2h', 'r2')}${b('r3h', 'r3')}${b('r4h', 'r4')}<div class="xs muted" style="line-height:1.7">${t('r5')}</div><div class="xs muted center" style="text-align:center">EVER DApp ${VERSION}</div>`;
+  return `<div class="h2">${t('rules_title')}</div>${rulesVisual()}<div class="h3" style="margin-top:6px">${rxd('tit_detail')}</div>${b('r1h', 'r1')}${b('r2h', 'r2')}${b('r3h', 'r3')}${b('r4h', 'r4')}<div class="xs muted" style="line-height:1.7">${t('r5')}</div><div class="xs muted center" style="text-align:center">EVER DApp ${VERSION}</div>`;
 }
 const VERSION = 'v36';
 const HI = {
@@ -1263,7 +1266,7 @@ async function doMkCancel(id) {
 function render() {
   const app = $('#app'); if (!app) return;
   const ae = document.activeElement; const keep = ae && ae.id ? { id: ae.id, s: ae.selectionStart } : null;
-  let body = '';
+  let body = ''; let isRules = false;
   const wrongChain = S.account && S.chainOk === false;
   if (S.page === 'home') body = pageHome();
   else if (S.page === 'market') body = pageMarket();
@@ -1271,9 +1274,10 @@ function render() {
   else if (S.page === 'hist') body = pageHist();
   else if (S.page === 'lp') body = pageLp();
   else if (S.page === 'team') body = pageTeam();
-  else body = pageRules();
+  else { body = pageRules(); isRules = true; }
   app.innerHTML = header() + `<main>${body}</main>` + nav() + bonusModalHtml() + histDetailHtml() + '<div id="toasts"></div>';
   drawToasts();
+  if (isRules && window.RULESX) { try { window.RULESX.after(); } catch (e) {} }
   if (keep) { const el = document.getElementById(keep.id); if (el) { el.focus(); try { el.setSelectionRange(keep.s, keep.s); } catch (e) {} } }
   if (S.sellOpen) estSell();
 }
